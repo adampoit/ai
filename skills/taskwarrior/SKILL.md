@@ -7,6 +7,12 @@ description: Manage tasks with the `task` (Taskwarrior) CLI, including attaching
 
 Inspect and manage tasks with `task`.
 
+When using the Pi Taskwarrior extension, named profiles from
+`profiles.toml` are selected with `/task --profile <name> <task-id>` or with
+`/task --profile` to open the profile picker. Without an explicit profile, the
+configured default is used; after selecting a profile, subsequent `/task`
+calls in the same session continue using it.
+
 ```bash
 task +PENDING export
 ```
