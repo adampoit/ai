@@ -31,6 +31,10 @@ import {
 	KeyHintLine,
 	styleText,
 } from "../components/ui/index.ts";
+import {
+	COPILOT_BRIDGE_CONTEXT_EVENT,
+	type CopilotBridgeContextEvent,
+} from "./copilot-bridge/events.ts";
 
 type PromptSnapshot = {
 	at: number;
@@ -1541,6 +1545,18 @@ async function showContextViewer(
 export default function contextViewerExtension(pi: ExtensionAPI) {
 	let lastPrompt: PromptSnapshot | undefined;
 	let lastContext: ContextSnapshot | undefined;
+
+	pi.events.on(COPILOT_BRIDGE_CONTEXT_EVENT, (data) => {
+		const event = data as Partial<CopilotBridgeContextEvent>;
+		if (!Array.isArray(event.messages)) return;
+		lastContext = {
+			at: event.at ?? Date.now(),
+			source: "last live request",
+			messages: cloneMessages(event.messages),
+			thinkingLevel: event.thinkingLevel,
+			model: event.model,
+		};
+	});
 
 	pi.on("before_agent_start", (event: BeforeAgentStartEvent) => {
 		lastPrompt = {

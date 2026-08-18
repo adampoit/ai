@@ -8,6 +8,10 @@ import {
 	VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {
+	COPILOT_BRIDGE_CONTEXT_EVENT,
+	type CopilotBridgeContextEvent,
+} from "./events.ts";
+import {
 	isWithinDirectory,
 	normalizeRelativePath,
 	parseFrontmatter,
@@ -460,16 +464,21 @@ export function registerInstructionBridge(pi: ExtensionAPI) {
 		);
 		if (pathInstructions.length === 0) return undefined;
 
-		return {
-			messages: [
-				createPathInstructionMessage(
-					renderInstructions(
-						PATH_INSTRUCTIONS_HEADER,
-						pathInstructions,
-					),
-				),
-				...event.messages,
-			],
-		};
+		const messages = [
+			createPathInstructionMessage(
+				renderInstructions(PATH_INSTRUCTIONS_HEADER, pathInstructions),
+			),
+			...event.messages,
+		];
+		pi.events.emit(COPILOT_BRIDGE_CONTEXT_EVENT, {
+			at: Date.now(),
+			messages,
+			thinkingLevel: pi.getThinkingLevel(),
+			model: ctx.model
+				? { provider: ctx.model.provider, modelId: ctx.model.id }
+				: null,
+		} satisfies CopilotBridgeContextEvent);
+
+		return { messages };
 	});
 }

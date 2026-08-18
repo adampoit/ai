@@ -4,9 +4,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+	createAgentSession,
 	DefaultResourceLoader,
+	ModelRuntime,
+	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import {
+	createAssistantMessageEventStream,
+	type AssistantMessage,
+} from "@earendil-works/pi-ai";
 import copilotBridgeExtension from "../../../nix/pi-coding-agent/extensions/copilot-bridge/index.ts";
 import contextViewerExtension from "../../../nix/pi-coding-agent/extensions/context-viewer.ts";
 import {
@@ -188,6 +195,64 @@ test("context viewer shows both AGENTS.md and Copilot instructions", async () =>
 	assert.ok(output.includes("Use repository-wide Copilot guidance."), output);
 });
 
+test("context viewer shows path-specific instructions after Copilot Bridge transforms context", async () => {
+	const pi = loadExtension(contextViewerExtension);
+	copilotBridgeExtension(pi as never);
+	const rendered: string[] = [];
+	const ctx = await createContext();
+	ctx.ui.custom = async (factory: any) => {
+		const view = factory(
+			{ requestRender() {} },
+			ctx.ui.theme,
+			{ matches: () => false },
+			() => {},
+		);
+		view.handleInput("e");
+		view.handleInput("3");
+		rendered.push(...view.render(100));
+		return undefined as never;
+	};
+	await mkdir(path.join(ctx.cwd, ".github", "instructions"), {
+		recursive: true,
+	});
+	await writeFile(
+		path.join(
+			ctx.cwd,
+			".github",
+			"instructions",
+			"typescript.instructions.md",
+		),
+		"---\napplyTo: '**/*.ts'\n---\nUse TypeScript-specific Copilot guidance.",
+	);
+
+	await pi.emit(
+		"before_agent_start",
+		{
+			prompt: "Update src/index.ts",
+			systemPrompt: "Base prompt",
+			systemPromptOptions: { cwd: ctx.cwd },
+		},
+		ctx,
+	);
+	await pi.emit(
+		"context",
+		{
+			messages: [
+				{ role: "user", content: [{ type: "text", text: "hello" }] },
+			],
+		},
+		ctx,
+	);
+	await runCommand(pi, "context", "last live", ctx);
+
+	const output = rendered.join("\n");
+	assert.ok(output.includes("typescript.instructions.md"), output);
+	assert.ok(
+		output.includes("Use TypeScript-specific Copilot guidance."),
+		output,
+	);
+});
+
 test("copilot bridge injects matching path-specific instructions from prompt paths", async () => {
 	const pi = loadExtension(copilotBridgeExtension);
 	const ctx = await createContext();
@@ -265,6 +330,165 @@ test("copilot bridge injects matching path-specific instructions from prompt pat
 	);
 	const [customResult] = await pi.emit("context", { messages: [] }, ctx);
 	assert.equal(customResult, undefined);
+});
+
+test("copilot bridge path instructions reach the provider payload", async () => {
+	const ctx = await createContext();
+	await mkdir(path.join(ctx.cwd, ".github", "instructions"), {
+		recursive: true,
+	});
+	await writeFile(
+		path.join(
+			ctx.cwd,
+			".github",
+			"instructions",
+			"typescript.instructions.md",
+		),
+		"---\napplyTo: '**/*.ts'\n---\nUse TypeScript-specific Copilot guidance.",
+	);
+
+	let providerPayload: unknown;
+	const modelRuntime = await ModelRuntime.create({
+		modelsPath: null,
+		refreshOnCreate: false,
+	});
+	modelRuntime.registerProvider("copilot-payload-fixture", {
+		baseUrl: "http://127.0.0.1.invalid",
+		apiKey: "fixture-no-network",
+		api: "openai-completions",
+		models: [
+			{
+				id: "scripted",
+				name: "Copilot payload fixture",
+				reasoning: false,
+				input: ["text"],
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+				},
+				contextWindow: 4096,
+				maxTokens: 256,
+			},
+		],
+		streamSimple(model, context, options) {
+			const stream = createAssistantMessageEventStream();
+			const output: AssistantMessage = {
+				role: "assistant",
+				content: [],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
+				},
+				stopReason: "stop",
+				timestamp: Date.now(),
+			};
+			queueMicrotask(() => {
+				void (async () => {
+					try {
+						const rawPayload = {
+							systemPrompt: context.systemPrompt,
+							messages: context.messages,
+						};
+						providerPayload =
+							(await options?.onPayload?.(rawPayload, model)) ??
+							rawPayload;
+						const text = "fixture complete";
+						output.content.push({ type: "text", text });
+						stream.push({ type: "start", partial: output });
+						stream.push({
+							type: "text_start",
+							contentIndex: 0,
+							partial: output,
+						});
+						stream.push({
+							type: "text_delta",
+							contentIndex: 0,
+							delta: text,
+							partial: output,
+						});
+						stream.push({
+							type: "text_end",
+							contentIndex: 0,
+							content: text,
+							partial: output,
+						});
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: output,
+						});
+						stream.end();
+					} catch (error) {
+						output.stopReason = "error";
+						output.errorMessage =
+							error instanceof Error
+								? error.message
+								: String(error);
+						stream.push({
+							type: "error",
+							reason: "error",
+							error: output,
+						});
+						stream.end();
+					}
+				})();
+			});
+			return stream;
+		},
+	});
+	const model = modelRuntime.getModel("copilot-payload-fixture", "scripted");
+	assert.ok(model);
+
+	const settingsManager = SettingsManager.inMemory();
+	settingsManager.setProjectTrusted(true);
+	const loader = new DefaultResourceLoader({
+		cwd: ctx.cwd,
+		agentDir: ctx.cwd,
+		settingsManager,
+		noExtensions: true,
+		extensionFactories: [contextViewerExtension, copilotBridgeExtension],
+	});
+	await loader.reload();
+	const { session } = await createAgentSession({
+		cwd: ctx.cwd,
+		agentDir: ctx.cwd,
+		model,
+		modelRuntime,
+		settingsManager,
+		sessionManager: SessionManager.inMemory(ctx.cwd),
+		resourceLoader: loader,
+		noTools: "all",
+	});
+
+	try {
+		await session.prompt("Update src/index.ts");
+		const payloadText = JSON.stringify(providerPayload);
+		assert.ok(
+			payloadText.includes("GitHub Copilot path-specific instructions"),
+			payloadText,
+		);
+		assert.ok(
+			payloadText.includes("Use TypeScript-specific Copilot guidance."),
+			payloadText,
+		);
+	} finally {
+		session.dispose();
+	}
 });
 
 test("copilot bridge progressively injects path-specific instructions after tool calls encounter files", async () => {
