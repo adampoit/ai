@@ -183,6 +183,70 @@ test("sticky-model restores thinking levels globally per selected model", async 
 	}
 });
 
+test("sticky-model ignores transient thinking levels emitted while restoring", async () => {
+	const oldHome = process.env.HOME;
+	const home = await mkdtemp(path.join(tmpdir(), "pi-sticky-home-"));
+	try {
+		const stickyModelExtension = await importStickyModelExtension(home);
+		const pi = loadExtension(stickyModelExtension);
+		const ctx = await createContext({ cwd: "/tmp/project-a" });
+
+		pi.thinkingLevel = "medium";
+		await pi.emit(
+			"model_select",
+			{
+				source: "set",
+				model: { provider: "opencode-go", id: "ox-alpha-free" },
+			},
+			ctx,
+		);
+		ctx.model = { provider: "opencode-go", id: "ox-alpha-free" };
+		await pi.emit("thinking_level_select", { level: "max" }, ctx);
+
+		// Simulate pi core's setModel: the model state switches first, then a
+		// carry-over thinking level is applied and emitted before it resolves.
+		const restorePi = loadExtension(stickyModelExtension);
+		const restoreCtx = await createContext({ cwd: ctx.cwd });
+		const restoredModel = { provider: "opencode-go", id: "ox-alpha-free" };
+		restoreCtx.model = { provider: "github-copilot", id: "gpt-x" };
+		restoreCtx.modelRegistry.find = () => restoredModel;
+		const coreSetModel = restorePi.setModel.bind(restorePi);
+		restorePi.setModel = async (model: unknown) => {
+			restoreCtx.model = restoredModel;
+			await restorePi.emit(
+				"thinking_level_select",
+				{ level: "high" },
+				restoreCtx,
+			);
+			return coreSetModel(model as never) as Promise<boolean>;
+		};
+
+		await restorePi.emit(
+			"session_start",
+			{ reason: "startup" },
+			restoreCtx,
+		);
+
+		assert.deepEqual(restorePi.thinkingLevel, "max");
+		assert.deepEqual(restorePi.selectedThinkingLevels, ["max"]);
+		assert.deepEqual(
+			restoreCtx.notifications.map((n) => n.message),
+			["[sticky-model] restored opencode-go/ox-alpha-free, thinking=max"],
+		);
+		assert.deepEqual(
+			JSON.parse(
+				await readFile(
+					path.join(home, ".pi/agent/sticky-models.json"),
+					"utf8",
+				),
+			).modelPreferences,
+			{ "opencode-go/ox-alpha-free": { thinkingLevel: "max" } },
+		);
+	} finally {
+		process.env.HOME = oldHome;
+	}
+});
+
 test("sticky-model migrates legacy directory-scoped thinking levels", async () => {
 	const oldHome = process.env.HOME;
 	const home = await mkdtemp(path.join(tmpdir(), "pi-sticky-home-"));

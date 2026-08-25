@@ -172,16 +172,39 @@ async function updateStore(fn: (store: Store) => void) {
 export default function (pi: ExtensionAPI) {
 	let applyingStickyModel = false;
 
+	function clearApplyingFlag() {
+		queueMicrotask(() => {
+			applyingStickyModel = false;
+		});
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		const store = await getStore();
 		const saved = store.directories[ctx.cwd];
 		if (!saved) return;
+
+		// pi.setModel() internally re-applies a carry-over thinking level and
+		// emits thinking_level_select for it (fire-and-forget). Those transient
+		// events mutate the shared store before setModel resolves, so snapshot
+		// the preference up front instead of reading it back afterwards.
+		const preferredLevel = getSavedThinkingLevel(store, saved);
+
 		const modelAlreadySelected =
 			ctx.model?.provider === saved.provider &&
 			ctx.model.id === saved.model;
 		if (modelAlreadySelected) {
-			const thinkingLevel = getSavedThinkingLevel(store, saved);
-			if (thinkingLevel) pi.setThinkingLevel(thinkingLevel);
+			if (preferredLevel) {
+				applyingStickyModel = true;
+				try {
+					pi.setThinkingLevel(preferredLevel);
+				} finally {
+					clearApplyingFlag();
+				}
+			}
+			ctx.ui.notify(
+				`[sticky-model] ${saved.provider}/${saved.model} active, thinking=${preferredLevel ?? "default"}`,
+				"info",
+			);
 			return;
 		}
 
@@ -204,12 +227,23 @@ export default function (pi: ExtensionAPI) {
 				);
 				return;
 			}
-			const thinkingLevel = getSavedThinkingLevel(store, saved);
-			if (thinkingLevel) pi.setThinkingLevel(thinkingLevel);
+			if (preferredLevel) pi.setThinkingLevel(preferredLevel);
+			// Heal the store in case a transient event slipped past the guard.
+			if (preferredLevel) {
+				await updateStore((current) => {
+					current.modelPreferences[
+						modelKey(saved.provider, saved.model)
+					] = {
+						thinkingLevel: preferredLevel,
+					};
+				});
+			}
+			ctx.ui.notify(
+				`[sticky-model] restored ${saved.provider}/${saved.model}, thinking=${preferredLevel ?? "default"}`,
+				"info",
+			);
 		} finally {
-			queueMicrotask(() => {
-				applyingStickyModel = false;
-			});
+			clearApplyingFlag();
 		}
 	});
 
@@ -228,12 +262,21 @@ export default function (pi: ExtensionAPI) {
 			};
 		});
 
+		ctx.ui.notify(
+			`[sticky-model] saved model ${event.model.provider}/${event.model.id}${thinkingLevelToRestore ? `, thinking=${thinkingLevelToRestore}` : ""}`,
+			"info",
+		);
 		if (thinkingLevelToRestore) {
 			pi.setThinkingLevel(thinkingLevelToRestore);
 		}
 	});
 
 	pi.on("thinking_level_select", async (event, ctx) => {
+		// Programmatic changes while applying the sticky model (carry-over or
+		// clamped levels emitted inside pi.setModel/setThinkingLevel) must not
+		// overwrite the user's saved preference.
+		if (applyingStickyModel) return;
+		let savedKey: string | undefined;
 		await updateStore((store) => {
 			const current = store.directories[ctx.cwd];
 			const provider = ctx.model?.provider ?? current?.provider;
@@ -244,6 +287,13 @@ export default function (pi: ExtensionAPI) {
 			store.modelPreferences[modelKey(provider, model)] = {
 				thinkingLevel: event.level,
 			};
+			savedKey = modelKey(provider, model);
 		});
+		if (savedKey) {
+			ctx.ui.notify(
+				`[sticky-model] saved thinking=${event.level} for ${savedKey}`,
+				"info",
+			);
+		}
 	});
 }
