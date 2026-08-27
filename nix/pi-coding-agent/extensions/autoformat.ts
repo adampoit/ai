@@ -1,3 +1,4 @@
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -51,6 +52,28 @@ type SweepFailure = {
 };
 
 const FORMAT_TIMEOUT_MS = 15000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isProjectAutoformatEnabled(cwd: string): boolean {
+	try {
+		const settings = JSON.parse(
+			readFileSync(join(cwd, CONFIG_DIR_NAME, "settings.json"), "utf8"),
+		) as unknown;
+		if (!isRecord(settings)) return true;
+
+		const autoformat = settings.autoformat;
+		if (typeof autoformat === "boolean") return autoformat;
+		if (isRecord(autoformat) && typeof autoformat.enabled === "boolean") {
+			return autoformat.enabled;
+		}
+	} catch {
+		// Missing or invalid project settings leave autoformat enabled.
+	}
+	return true;
+}
 
 const lastFormatMtime = new Map<string, number>();
 
@@ -375,6 +398,11 @@ async function refreshFormatterStatus(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 ): Promise<void> {
+	if (!isProjectAutoformatEnabled(ctx.cwd)) {
+		setFormatterStatus(ctx, "dim", "off");
+		return;
+	}
+
 	setFormatterStatus(ctx, "dim", "󰔟 scanning");
 	const detected = await findProjectFormatterCommands(
 		pi,
@@ -889,11 +917,19 @@ async function getModifiedFiles(
 export default function (pi: ExtensionAPI) {
 	const pendingSweepFormats = new Map<string, string>();
 	const pendingSweepFailures = new Map<string, SweepFailure>();
-	let sweepContextWasInjected = false;
 
 	pi.registerCommand("formatters", {
 		description: "Show detected project formatters and availability",
 		handler: async (_args, ctx) => {
+			if (!isProjectAutoformatEnabled(ctx.cwd)) {
+				setFormatterStatus(ctx, "dim", "off");
+				notifyFormatterInfo(
+					ctx,
+					`Autoformat disabled for this project by ${CONFIG_DIR_NAME}/settings.json`,
+				);
+				return;
+			}
+
 			const detected = await findProjectFormatterCommands(
 				pi,
 				ctx.cwd,
@@ -961,6 +997,14 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		pendingSweepFormats.clear();
+		pendingSweepFailures.clear();
+
+		if (!isProjectAutoformatEnabled(ctx.cwd)) {
+			setFormatterStatus(ctx, "dim", "off");
+			return;
+		}
+
 		warmFormatters(pi, ctx.cwd, ctx.signal).catch(() => {});
 		refreshFormatterStatus(pi, ctx).catch((error) => {
 			if (isStaleContextError(error)) return;
@@ -973,6 +1017,9 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		pendingSweepFormats.clear();
+		pendingSweepFailures.clear();
+
 		try {
 			ctx.ui.setStatus("autoformat", "");
 		} catch (error) {
@@ -982,6 +1029,10 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_result", async (event, ctx) => {
 		if (event.isError) return;
+		if (!isProjectAutoformatEnabled(ctx.cwd)) {
+			setFormatterStatus(ctx, "dim", "off");
+			return;
+		}
 
 		const rawPath = getToolPath(event.toolName, event.input);
 		if (!rawPath) return;
@@ -1055,11 +1106,11 @@ export default function (pi: ExtensionAPI) {
 		return { details: newDetails };
 	});
 
-	pi.on("context", (event) => {
+	pi.on("context", (event, ctx) => {
+		if (!isProjectAutoformatEnabled(ctx.cwd)) return;
 		if (pendingSweepFormats.size === 0 && pendingSweepFailures.size === 0)
 			return;
 
-		sweepContextWasInjected = true;
 		const formatted = [...pendingSweepFormats].map(([path, formatter]) => ({
 			path,
 			formatter,
@@ -1083,7 +1134,11 @@ export default function (pi: ExtensionAPI) {
 	pi.on("turn_end", async (_event, ctx) => {
 		pendingSweepFormats.clear();
 		pendingSweepFailures.clear();
-		sweepContextWasInjected = false;
+
+		if (!isProjectAutoformatEnabled(ctx.cwd)) {
+			setFormatterStatus(ctx, "dim", "off");
+			return;
+		}
 
 		const cwd = resolve(ctx.cwd);
 		const modifiedFiles = await getModifiedFiles(pi, cwd, ctx.signal);

@@ -56,6 +56,17 @@ programs.pi-coding-agent.settings.enabledModels = [
 ];
 ```
 
+The bundled autoformatter can be disabled for an individual project with a
+project-local Pi setting:
+
+```json
+{
+	"autoformat": false
+}
+```
+
+Remove the setting, or set it to `true`, to re-enable formatting.
+
 ## Requirements
 
 - `opencode` on `PATH` (only needed when using the OpenCode module/CLI)

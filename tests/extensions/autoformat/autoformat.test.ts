@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import test from "node:test";
 import autoformatExtension from "../../../nix/pi-coding-agent/extensions/autoformat.ts";
@@ -104,6 +104,37 @@ test("autoformat reports detected formatter availability on session start", asyn
 	const finalStatus = ctx.statuses.at(-1)?.[1] ?? "";
 	assert.ok(finalStatus.includes(" prettier"), finalStatus);
 	assert.ok(finalStatus.includes(" ruff"), finalStatus);
+});
+
+test("autoformat stays disabled for a project with the opt-out setting", async () => {
+	const pi = loadExtension(autoformatExtension, createAutoformatExec());
+	const ctx = await createContext();
+	await mkdir(`${ctx.cwd}/.pi`);
+	await writeFile(
+		`${ctx.cwd}/.pi/settings.json`,
+		JSON.stringify({ autoformat: false }),
+	);
+	const file = `${ctx.cwd}/package.json`;
+	const original = '{"b":2,"a":1}\n';
+	await writeFile(file, original);
+
+	await pi.emit("session_start", { reason: "startup" }, ctx);
+	const [patch] = await pi.emit(
+		"tool_result",
+		{
+			toolName: "edit",
+			input: { path: "package.json" },
+			content: [{ type: "text", text: "Edited package.json" }],
+			details: { originalContent: original },
+		},
+		ctx,
+	);
+	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
+
+	assert.equal(patch, undefined);
+	assert.equal(await readFile(file, "utf8"), original);
+	assert.equal(ctx.statuses.at(-1)?.[1], "fmt: off");
+	assert.deepEqual(pi.execCalls, []);
 });
 
 test("autoformat command renders configured formatter details", async () => {
