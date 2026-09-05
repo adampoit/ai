@@ -50,7 +50,20 @@ Reuse a matching session when appropriate.
 
 ## Start Commands
 
-Create a detached session from the current working directory:
+For finite long-running work, use `start_tmux_job`. It creates an attachable tmux session and records durable status, exit code, and output:
+
+```text
+start_tmux_job({ command: "npm test", name: "myapp-tests" })
+```
+
+After starting a tracked job, immediately choose one waiting strategy:
+
+- Use `wait_for_tmux_job` to block until the job reaches a terminal state.
+- Use `watch_tmux_job` for very long work. End the current response after registering the watch; Pi will automatically resume the agent when the job finishes.
+
+Do not repeatedly call `sleep`, capture the pane, and decide whether to keep waiting. A wait timeout does not mean the job completed; wait again or register a watch.
+
+For persistent or interactive processes that are not expected to exit, create a detached session directly:
 
 ```bash
 tmux new-session -d -s agent-myapp-dev -c "$PWD" 'npm run dev'
@@ -59,11 +72,23 @@ tmux new-session -d -s agent-myapp-dev -c "$PWD" 'npm run dev'
 For commands with tricky quoting, start a shell first:
 
 ```bash
-tmux new-session -d -s agent-myapp-dev -c "$PWD" bash
-tmux send-keys -t agent-myapp-dev 'npm run dev' C-m
+tmux new-session -d -s agent-myapp-repl -c "$PWD" bash
+tmux send-keys -t agent-myapp-repl 'npm run repl' C-m
 ```
 
 Inspect the pane after startup before claiming success.
+
+## Tracked Job Tools
+
+Use the tracked job ID returned by `start_tmux_job` with:
+
+- `wait_for_tmux_job` — wait within one tool call, with progress updates and cancellation support.
+- `watch_tmux_job` — persist a completion watch and automatically resume Pi.
+- `get_tmux_job_status` — inspect current state and recent output without waiting.
+- `get_tmux_job_output` — retrieve a bounded output tail.
+- `cancel_tmux_job` — send Ctrl-C, optionally killing the session with `force: true`.
+
+A job is complete only when its tracked state is `succeeded`, `failed`, `cancelled`, or `lost`. Never infer completion from elapsed time.
 
 ## Inspect Output
 
@@ -127,16 +152,19 @@ tmux kill-session -t agent-myapp-dev
 
 ## Checklist
 
-1. Run `tmux list-sessions`.
-2. Reuse a matching session or create a detached session.
-3. Capture pane output after startup.
-4. Report the session name to the user.
-5. Inspect with `capture-pane` before making claims about state.
-6. Interact with `send-keys` when input is needed.
-7. Clean up sessions that are no longer needed.
+1. Use `start_tmux_job` for finite long-running work.
+2. Follow it with one `wait_for_tmux_job` or `watch_tmux_job` call; never poll with repeated sleeps.
+3. For persistent interactive work, run `tmux list-sessions` and reuse or create a descriptive session.
+4. Inspect pane output after startup.
+5. Report the session name to the user.
+6. Inspect tracked status or pane output before making claims about state.
+7. Interact with `send-keys` when input is needed.
+8. Clean up sessions that are no longer needed.
 
 ## Decision Rule
 
-If a command is expected to run continuously, wait for input, display ongoing output, or require later interaction, use tmux.
+If a finite command will run long enough that a normal tool call is unsuitable, use `start_tmux_job` and then wait or watch it.
 
-If a command runs to completion and only prints final output, use normal shell execution.
+If a command is expected to run continuously, wait for input, display ongoing output, or require later interaction, use a persistent tmux session.
+
+If a command runs to completion promptly and only prints final output, use normal shell execution.
