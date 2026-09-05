@@ -3,6 +3,7 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { getJjLabelSync } from "../components/jj-status.ts";
 import {
 	gruvbox,
 	PowerlineStatusLine,
@@ -532,7 +533,8 @@ export default function (pi: ExtensionAPI) {
 					const thinkingLevel = latestThinkingLevel(
 						ctx.sessionManager.getBranch(),
 					);
-					const branch = footerData.getGitBranch();
+					const branch =
+						getJjLabelSync(ctx.cwd) ?? footerData.getGitBranch();
 					const statuses = Array.from(
 						footerData.getExtensionStatuses().entries(),
 					)
