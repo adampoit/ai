@@ -63,6 +63,7 @@ test("footer renders project, branch, status, context, model, cost, cache, and t
 				{ type: "thinking_level_change", thinkingLevel: "medium" },
 			],
 			getLeafId: () => "leaf-1",
+			getSessionId: () => "session-1",
 			getSessionFile: () => "session.json",
 			getEntry: () => undefined,
 		},

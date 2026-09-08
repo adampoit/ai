@@ -1,17 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { gruvbox, ToolShell } from "../components/index.ts";
+import { gruvbox, ToolShell } from "../../components/index.ts";
 import {
 	diagnosticsFromDetails,
 	formatDiagnostics,
 	severityCounts,
-} from "./lsp/diagnostics.ts";
-import {
-	getManager,
-	LspManager,
-	resolveSymbolPosition,
-} from "./lsp/manager.ts";
+} from "./diagnostics.ts";
+import { getManager, LspManager, resolveSymbolPosition } from "./manager.ts";
 import {
 	collapsedDiagnosticMessageLines,
 	expandedDiagnosticMessageLines,
@@ -19,12 +15,12 @@ import {
 	lspToolRenderer,
 	severityBadges,
 	splitTextLines,
-} from "./lsp/rendering.ts";
+} from "./rendering.ts";
 import type {
 	DiagnosticParams,
 	JsonToolResult,
 	SymbolPositionParams,
-} from "./lsp/types.ts";
+} from "./types.ts";
 
 const diagnosticSchema = Type.Object({
 	files: Type.Optional(

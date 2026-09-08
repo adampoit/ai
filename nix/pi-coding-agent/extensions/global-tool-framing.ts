@@ -1,6 +1,6 @@
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import { Text, type Component } from "@earendil-works/pi-tui";
 import {
 	asToolPresentation,
 	StaticLines,
@@ -30,7 +30,10 @@ type ToolExecutionInternals = {
 	toolDefinition?: { label?: string };
 	builtInToolDefinition?: { label?: string };
 	executionStarted: boolean;
-	result?: { isError: boolean };
+	result?: {
+		isError: boolean;
+		content?: Array<{ type: string; text?: string }>;
+	};
 	hideComponent: boolean;
 	getRenderShell(): "default" | "self";
 	updateDisplay(): void;
@@ -155,10 +158,20 @@ function genericBody(instance: ToolExecutionInternals): Component[] {
 		instance.callRendererComponent,
 		instance.resultRendererComponent,
 	].filter((component): component is Component => Boolean(component));
+	const output = instance.result?.content
+		?.filter((content) => content.type === "text")
+		.map((content) => content.text ?? "")
+		.join("\n");
+
+	if (output && !instance.resultRendererComponent) {
+		components.push(new Text(output, 0, 0));
+	}
 	if (components.length > 0) return components;
 	return instance.contentText
 		? [instance.contentText]
-		: [new StaticLines([])];
+		: output
+			? [new Text(output, 0, 0)]
+			: [new StaticLines([])];
 }
 
 function isVisibleArgument(value: unknown): boolean {

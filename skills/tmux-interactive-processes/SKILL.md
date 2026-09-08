@@ -56,14 +56,16 @@ For finite long-running work, use `start_tmux_job`. It creates an attachable tmu
 start_tmux_job({ command: "npm test", name: "myapp-tests" })
 ```
 
-After starting a tracked job, immediately choose one waiting strategy:
+`start_tmux_job` returns after the controlled shell acknowledges the initial command and includes its generation. Immediately choose one waiting strategy:
 
-- Use `wait_for_tmux_job` to block until the job reaches a terminal state.
-- Use `watch_tmux_job` for very long work. End the current response after registering the watch; Pi will automatically resume the agent when the job finishes.
+- Use `wait_for_tmux_job` to remain in one tool call until that generation returns to the shell prompt, an anticipated output pattern appears, or the pane dies.
+- Use `watch_tmux_job` for very long or interactive work. End the current response after registering the watch; Pi resumes the agent once when an exact condition occurs.
 
-Do not repeatedly call `sleep`, capture the pane, and decide whether to keep waiting. A wait timeout does not mean the job completed; wait again or register a watch.
+After a command exits, the tracked session keeps a live interactive shell for follow-up work. It is removed when its owning Pi session ends, except during `/reload`; orphaned sessions are recovered on a later startup.
 
-For persistent or interactive processes that are not expected to exit, create a detached session directly:
+Do not repeatedly call `sleep`, capture the pane, or query status. A wait timeout does not mean the command completed or needs input. Unknown prompts require user attachment or a deliberately registered output pattern.
+
+Use the tracked job tools for persistent or interactive work that belongs to the current Pi session. Create an untracked detached session directly only when it must outlive Pi:
 
 ```bash
 tmux new-session -d -s agent-myapp-dev -c "$PWD" 'npm run dev'
@@ -82,13 +84,26 @@ Inspect the pane after startup before claiming success.
 
 Use the tracked job ID returned by `start_tmux_job` with:
 
-- `wait_for_tmux_job` — wait within one tool call, with progress updates and cancellation support.
-- `watch_tmux_job` — persist a completion watch and automatically resume Pi.
-- `get_tmux_job_status` — inspect current state and recent output without waiting.
+- `wait_for_tmux_job` — stream output inside one tool call until an exact condition, cancellation, or safety timeout.
+- `watch_tmux_job` — persist exact conditions, update Pi's TUI without model turns, and resume Pi once on a match.
+- `run_tmux_job_command` — submit a follow-up command to an `idle` shell and return its generation without waiting for completion.
+- `send_tmux_job_input` — send literal input to the live pane, optionally followed by Enter. Input to an active program does not create a generation.
+- `get_tmux_job_status` — inspect `starting`, `idle`, `active`, `dead`, or `removed` session state and the latest command.
 - `get_tmux_job_output` — retrieve a bounded output tail.
-- `cancel_tmux_job` — send Ctrl-C, optionally killing the session with `force: true`.
+- `cancel_tmux_job` — send Ctrl-C, optionally removing the session with `force: true`.
+- `cleanup_tmux_job` — remove the session early while retaining metadata, command history, and output.
 
-A job is complete only when its tracked state is `succeeded`, `failed`, `cancelled`, or `lost`. Never infer completion from elapsed time.
+A command is complete only when the controlled shell reports that its generation returned to the prompt. An interactive child waiting for input remains truthfully `active`; never infer completion or input readiness from elapsed time or output silence.
+
+Exact conditions use these shapes:
+
+```text
+{ type: "shell_idle", generation: 8 }
+{ type: "output_matches", pattern: "Continue? [y/N]", mode: "literal", generation: 8 }
+{ type: "pane_dead" }
+```
+
+New output watches ignore historical output unless `historical: true` is explicitly requested.
 
 ## Inspect Output
 
@@ -152,19 +167,19 @@ tmux kill-session -t agent-myapp-dev
 
 ## Checklist
 
-1. Use `start_tmux_job` for finite long-running work.
-2. Follow it with one `wait_for_tmux_job` or `watch_tmux_job` call; never poll with repeated sleeps.
-3. For persistent interactive work, run `tmux list-sessions` and reuse or create a descriptive session.
-4. Inspect pane output after startup.
-5. Report the session name to the user.
-6. Inspect tracked status or pane output before making claims about state.
-7. Interact with `send-keys` when input is needed.
-8. Clean up sessions that are no longer needed.
+1. Use `start_tmux_job` for finite long-running work and retain its returned generation.
+2. Follow it with one generation-aware `wait_for_tmux_job` or `watch_tmux_job` call; never poll with repeated sleeps or status calls.
+3. Register anticipated prompts as exact `output_matches` conditions before they can appear.
+4. Use `send_tmux_job_input` for program, REPL, debugger, or prompt input.
+5. Use `run_tmux_job_command` only while the controlled shell is `idle`.
+6. Report the session name and attach command when user interaction may be needed.
+7. Never describe silence as completion or as proof that input is required.
+8. Use `cleanup_tmux_job` when a tracked session is no longer needed before Pi exits.
 
 ## Decision Rule
 
 If a finite command will run long enough that a normal tool call is unsuitable, use `start_tmux_job` and then wait or watch it.
 
-If a command is expected to run continuously, wait for input, display ongoing output, or require later interaction, use a persistent tmux session.
+If a command is expected to run continuously, wait for input, display ongoing output, or require later interaction, use a tracked persistent tmux session. Use an untracked session only when it must outlive Pi.
 
 If a command runs to completion promptly and only prints final output, use normal shell execution.

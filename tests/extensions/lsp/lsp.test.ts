@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import lspExtension from "../../../nix/pi-coding-agent/extensions/lsp.ts";
+import lspExtension from "../../../nix/pi-coding-agent/extensions/lsp/index.ts";
 import {
 	assertCommandAvailable,
 	withOnlyCommandOnPath,

@@ -67,6 +67,27 @@ test("ordinary third-party renderers receive one global frame", () => {
 	);
 });
 
+test("generic framing shows output from tools without custom renderers", () => {
+	const component = new ToolExecutionComponent(
+		"fixture_tool",
+		"call-generic",
+		{},
+		{},
+		definition({ renderCall: undefined, renderResult: undefined }),
+		ui,
+		process.cwd(),
+	);
+	component.markExecutionStarted();
+	component.updateResult(
+		{
+			content: [{ type: "text", text: "partial output" }],
+			isError: false,
+		},
+		true,
+	);
+	assert.match(plain(component.render(60)), /partial output/);
+});
+
 test("generic framing preserves plugin errors and expansion state", () => {
 	const expandedValues: boolean[] = [];
 	const component = new ToolExecutionComponent(

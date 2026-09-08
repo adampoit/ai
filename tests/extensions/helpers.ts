@@ -67,6 +67,7 @@ export type TestExtensionContext = {
 		getEntries: () => unknown[];
 		getBranch: () => unknown[];
 		getLeafId: () => string;
+		getSessionId: () => string;
 		getSessionFile: () => string;
 		getEntry: (id: string) => unknown;
 	};
@@ -264,6 +265,7 @@ export async function createContext(
 			getEntries: () => [],
 			getBranch: () => [],
 			getLeafId: () => "leaf-1",
+			getSessionId: () => "session-1",
 			getSessionFile: () => path.join(cwd, "session.json"),
 			getEntry: () => undefined,
 		},
