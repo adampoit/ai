@@ -67,6 +67,46 @@ project-local Pi setting:
 
 Remove the setting, or set it to `true`, to re-enable formatting.
 
+The bundled idle-compaction extension is enabled by default. It uses these
+pilot idle periods for the providers used locally:
+
+- `github-copilot`: 50 minutes (GitHub documents a one-hour cache window for
+  most models)
+- `openai` and `openai-codex`: 25 minutes (a buffer before the 30-minute
+  window used by newer OpenAI models; older/in-memory caches can expire sooner)
+  Codex uses a separate ChatGPT backend, so this is an experimental shared
+  timeout rather than a documented Codex TTL
+- `opencode-go`: 4 minutes (matching OpenCode's documented default warming
+  interval; OpenCode Go's cache TTL is not published)
+- other providers: 4-minute fallback
+
+These are experiments rather than provider guarantees. Override them in global
+or trusted project settings with `providerIdleMinutes`; `idleMinutes` remains
+the fallback:
+
+```json
+{
+	"idleCompaction": {
+		"enabled": true,
+		"idleMinutes": 4,
+		"providerIdleMinutes": {
+			"github-copilot": 50,
+			"openai": 25,
+			"openai-codex": 25,
+			"opencode-go": 4
+		},
+		"minContextTokens": 20000
+	}
+}
+```
+
+Sources: [GitHub Copilot cache guidance](https://docs.github.com/en/copilot/tutorials/optimize-ai-usage),
+[OpenAI prompt caching](https://platform.openai.com/docs/guides/prompt-caching), and
+[OpenCode session warming](https://opencode.ai/v2/docs/warming).
+
+If using `PI_CACHE_RETENTION=long`, increase the provider-specific value or
+disable idle compaction as appropriate for that provider.
+
 ## Requirements
 
 - `opencode` on `PATH` (only needed when using the OpenCode module/CLI)

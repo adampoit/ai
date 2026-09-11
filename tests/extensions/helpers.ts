@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	CompactOptions,
+	ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 
 export type Command = {
 	description?: string;
@@ -72,10 +75,13 @@ export type TestExtensionContext = {
 		getEntry: (id: string) => unknown;
 	};
 	getContextUsage: () => {
-		tokens?: number;
-		percent: number;
+		tokens?: number | null;
+		percent: number | null;
 		contextWindow: number;
 	};
+	isIdle: () => boolean;
+	hasPendingMessages: () => boolean;
+	compact: (options?: CompactOptions) => void;
 	getSystemPrompt: () => string;
 	getSystemPromptOptions: () => unknown;
 	navigateTree: (
@@ -274,6 +280,9 @@ export async function createContext(
 			percent: 12,
 			contextWindow: 200_000,
 		}),
+		isIdle: () => true,
+		hasPendingMessages: () => false,
+		compact: () => {},
 		getSystemPrompt: () => "You are a test agent.",
 		getSystemPromptOptions: () => ({ cwd }),
 		navigateTree: async () => ({ cancelled: false }),
