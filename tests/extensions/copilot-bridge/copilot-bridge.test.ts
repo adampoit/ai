@@ -228,6 +228,7 @@ test("context viewer shows path-specific instructions after Copilot Bridge trans
 	await pi.emit(
 		"before_agent_start",
 		{
+			messageType: "user",
 			prompt: "Update src/index.ts",
 			systemPrompt: "Base prompt",
 			systemPromptOptions: { cwd: ctx.cwd },
@@ -401,7 +402,6 @@ test("copilot bridge path instructions reach the provider payload", async () => 
 				void (async () => {
 					try {
 						const rawPayload = {
-							systemPrompt: context.systemPrompt,
 							messages: context.messages,
 						};
 						providerPayload =

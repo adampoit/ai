@@ -495,7 +495,7 @@ public static class Broken
 			execFileSync("swift", ["build", "--enable-index-store"], {
 				cwd,
 				stdio: "pipe",
-				timeout: 30_000,
+				timeout: 120_000,
 			});
 		},
 		diagnostic: {

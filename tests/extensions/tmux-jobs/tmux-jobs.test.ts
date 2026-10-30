@@ -514,18 +514,41 @@ test("output waits match only output produced after registration, including prom
 	assert.equal(timeout.details.reason, "timeout");
 	assert.match(timeout.content[0]?.text ?? "", /does not mean.*completed/i);
 
+	const historicalUpdates: ToolResult[] = [];
+	const historicalMatch = await executeTool(
+		pi,
+		"wait_for_tmux_job",
+		{
+			job_id: jobId,
+			until: [
+				{
+					type: "output_matches",
+					pattern: "old-output",
+					historical: true,
+				},
+			],
+		},
+		ctx,
+		(update) => historicalUpdates.push(update),
+	);
+	assert.equal(historicalMatch.details.reason, "output_match");
+	assert.match(
+		historicalUpdates.at(-1)?.content[0]?.text ?? "",
+		/old-output/,
+	);
+
 	const promptCommand = await executeTool(
 		pi,
 		"run_tmux_job_command",
 		{
 			job_id: jobId,
 			command:
-				"printf 'starting\\n'; sleep 0.2; printf 'Continue? [y/N]'; read -r answer; printf 'answer=%s\\n' \"$answer\"",
+				"printf 'starting\\n'; read -r ready; printf 'Continue? [y/N]'; read -r answer; printf 'answer=%s\\n' \"$answer\"",
 		},
 		ctx,
 	);
 	const updates: ToolResult[] = [];
-	const promptWait = await executeTool(
+	const promptWaitPromise = executeTool(
 		pi,
 		"wait_for_tmux_job",
 		{
@@ -542,6 +565,18 @@ test("output waits match only output produced after registration, including prom
 		ctx,
 		(update) => updates.push(update),
 	);
+	await waitUntil(() =>
+		updates.some((update) =>
+			/starting/.test(update.content[0]?.text ?? ""),
+		),
+	);
+	await executeTool(
+		pi,
+		"send_tmux_job_input",
+		{ job_id: jobId, input: "", enter: true },
+		ctx,
+	);
+	const promptWait = await promptWaitPromise;
 	assert.equal(promptWait.details.reason, "output_match");
 	const visibleUpdates = updates.filter(
 		(update) => update.content.length > 0,

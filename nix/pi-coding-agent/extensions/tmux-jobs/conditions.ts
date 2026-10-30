@@ -161,31 +161,6 @@ export async function waitForConditions(
 		onUpdate?.({ content: [], details: { jobId: params.job_id } });
 		while (true) {
 			const match = await matchConditions(job, conditions);
-			if (match) {
-				return {
-					job,
-					output: await captureOutput(
-						pi,
-						job,
-						outputLines,
-						combinedSignal,
-					),
-					reason: match.reason,
-					condition: match.condition,
-				};
-			}
-			if (Date.now() >= deadline) {
-				return {
-					job,
-					output: await captureOutput(
-						pi,
-						job,
-						outputLines,
-						combinedSignal,
-					),
-					reason: "timeout",
-				};
-			}
 			const now = Date.now();
 			const output = await captureOutput(
 				pi,
@@ -211,6 +186,17 @@ export async function waitForConditions(
 				});
 				lastOutput = output;
 				lastUpdate = now;
+			}
+			if (match) {
+				return {
+					job,
+					output,
+					reason: match.reason,
+					condition: match.condition,
+				};
+			}
+			if (Date.now() >= deadline) {
+				return { job, output, reason: "timeout" };
 			}
 			await abortableDelay(
 				Math.min(
