@@ -76,6 +76,16 @@ function isProjectAutoformatEnabled(cwd: string): boolean {
 }
 
 const lastFormatMtime = new Map<string, number>();
+// Reporting the same failure every turn changes the model context each request and defeats prompt caching.
+const lastFailedFormatMtime = new Map<string, number>();
+
+function recordFormatFailure(file: string): void {
+	try {
+		lastFailedFormatMtime.set(file, statSync(file).mtimeMs);
+	} catch {
+		lastFailedFormatMtime.delete(file);
+	}
+}
 
 type FormatterCache = {
 	paths: Map<string, string>;
@@ -915,9 +925,6 @@ async function getModifiedFiles(
 }
 
 export default function (pi: ExtensionAPI) {
-	const pendingSweepFormats = new Map<string, string>();
-	const pendingSweepFailures = new Map<string, SweepFailure>();
-
 	pi.registerCommand("formatters", {
 		description: "Show detected project formatters and availability",
 		handler: async (_args, ctx) => {
@@ -997,9 +1004,6 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		pendingSweepFormats.clear();
-		pendingSweepFailures.clear();
-
 		if (!isProjectAutoformatEnabled(ctx.cwd)) {
 			setFormatterStatus(ctx, "dim", "off");
 			return;
@@ -1017,9 +1021,6 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
-		pendingSweepFormats.clear();
-		pendingSweepFailures.clear();
-
 		try {
 			ctx.ui.setStatus("autoformat", "");
 		} catch (error) {
@@ -1046,6 +1047,7 @@ export default function (pi: ExtensionAPI) {
 		if (!formatResult) return;
 
 		if (formatResult.error) {
+			recordFormatFailure(file);
 			const diagnostic = formatFormatterFailure(
 				displayPath,
 				formatResult.commandName,
@@ -1066,6 +1068,7 @@ export default function (pi: ExtensionAPI) {
 			};
 		}
 
+		lastFailedFormatMtime.delete(file);
 		if (formatResult.changed) {
 			lastFormatMtime.set(file, statSync(file).mtimeMs);
 		}
@@ -1106,35 +1109,7 @@ export default function (pi: ExtensionAPI) {
 		return { details: newDetails };
 	});
 
-	pi.on("context", (event, ctx) => {
-		if (!isProjectAutoformatEnabled(ctx.cwd)) return;
-		if (pendingSweepFormats.size === 0 && pendingSweepFailures.size === 0)
-			return;
-
-		const formatted = [...pendingSweepFormats].map(([path, formatter]) => ({
-			path,
-			formatter,
-		}));
-		return {
-			messages: [
-				...event.messages,
-				{
-					role: "custom" as const,
-					customType: "autoformat",
-					content: formatSweepContext(formatted, [
-						...pendingSweepFailures.values(),
-					]),
-					display: false,
-					timestamp: Date.now(),
-				},
-			],
-		};
-	});
-
-	pi.on("turn_end", async (_event, ctx) => {
-		pendingSweepFormats.clear();
-		pendingSweepFailures.clear();
-
+	pi.on("turn_end", async (event, ctx) => {
 		if (!isProjectAutoformatEnabled(ctx.cwd)) {
 			setFormatterStatus(ctx, "dim", "off");
 			return;
@@ -1158,11 +1133,13 @@ export default function (pi: ExtensionAPI) {
 			}
 			const lastFormatted = lastFormatMtime.get(file);
 			if (lastFormatted !== undefined && mtime <= lastFormatted) continue;
+			if (lastFailedFormatMtime.get(file) === mtime) continue;
 
 			const result = await formatFile(pi, file, cwd, ctx.signal);
 			if (!result) continue;
 			const displayPath = relative(cwd, file);
 			if (result.error) {
+				recordFormatFailure(file);
 				failures.push({
 					path: displayPath,
 					formatter: result.commandName,
@@ -1170,6 +1147,7 @@ export default function (pi: ExtensionAPI) {
 				});
 				continue;
 			}
+			lastFailedFormatMtime.delete(file);
 
 			if (result.changed) {
 				let formattedMtime: number;
@@ -1187,9 +1165,6 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		if (formatted.length > 0) {
-			for (const { path, formatter } of formatted) {
-				pendingSweepFormats.set(path, formatter);
-			}
 			const summary = formatted
 				.map((f) => `${f.path} (${f.formatter})`)
 				.join(", ");
@@ -1200,10 +1175,22 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		if (failures.length > 0) {
-			for (const failure of failures) {
-				pendingSweepFailures.set(failure.path, failure);
-			}
 			notifyFormatterWarning(ctx, formatSweepFailureSummary(failures));
 		}
+
+		if (formatted.length === 0 && failures.length === 0) return;
+
+		// A persisted entry stays in the cached prompt prefix; a per-request context injection would not.
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom_message" as const,
+					customType: "autoformat",
+					content: formatSweepContext(formatted, failures),
+					display: false,
+				},
+			],
+		};
 	});
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import test from "node:test";
 import autoformatExtension from "../../../nix/pi-coding-agent/extensions/autoformat.ts";
@@ -68,6 +68,10 @@ function createFailingAutoformatExec(): ExecHandler {
 	};
 }
 
+function turnEnd(turnIndex: number, entries: unknown[] = []) {
+	return { turnIndex, entries, continue: false };
+}
+
 async function waitFor(condition: () => boolean) {
 	const deadline = Date.now() + 1000;
 	while (Date.now() < deadline) {
@@ -83,7 +87,6 @@ test("autoformat extension registers its public surface", () => {
 	assertPublicSurface(pi, {
 		commands: ["formatters"],
 		handlers: [
-			"context",
 			"session_shutdown",
 			"session_start",
 			"tool_result",
@@ -129,7 +132,7 @@ test("autoformat stays disabled for a project with the opt-out setting", async (
 		},
 		ctx,
 	);
-	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
+	await pi.emit("turn_end", turnEnd(0), ctx);
 
 	assert.equal(patch, undefined);
 	assert.equal(await readFile(file, "utf8"), original);
@@ -218,7 +221,7 @@ test("autoformat ignores modified flake.lock files at turn end", async () => {
 	const original = '{\n  "version": 7\n}\n';
 	await writeFile(file, original);
 
-	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
+	await pi.emit("turn_end", turnEnd(0), ctx);
 
 	assert.equal(await readFile(file, "utf8"), original);
 	assert.deepEqual(ctx.notifications, []);
@@ -307,7 +310,16 @@ test("autoformat reports formatter diagnostics for tool results", async () => {
 	assert.equal((patch as any).details.formatterError.exitCode, 2);
 });
 
-test("autoformat reports sweep failures and injects their diagnostics", async () => {
+function prettierWriteCount(pi: {
+	execCalls: { command: string; args: string[] }[];
+}) {
+	return pi.execCalls.filter(
+		({ command, args }) =>
+			basename(command) === "prettier" && args.includes("--write"),
+	).length;
+}
+
+test("autoformat persists sweep failure diagnostics as a hidden session entry", async () => {
 	const pi = loadExtension(
 		autoformatExtension,
 		createFailingAutoformatExec(),
@@ -316,7 +328,7 @@ test("autoformat reports sweep failures and injects their diagnostics", async ()
 	const file = `${ctx.cwd}/package.json`;
 	await writeFile(file, '{"b":2,"a":1}\n');
 
-	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
+	const [result] = await pi.emit("turn_end", turnEnd(0), ctx);
 
 	const diagnostic = ctx.notifications.at(-1)?.message ?? "";
 	assert.equal(ctx.notifications.at(-1)?.level, "warning");
@@ -324,13 +336,14 @@ test("autoformat reports sweep failures and injects their diagnostics", async ()
 	assert.ok(diagnostic.includes("package.json"), diagnostic);
 	assert.ok(diagnostic.includes("prettier stderr diagnostic"), diagnostic);
 
-	const context = { messages: [] as any[] };
-	await pi.emit("context", context, ctx);
-	const notice = context.messages.at(-1) as any;
-	assert.equal(notice.customType, "autoformat");
-	assert.ok(notice.content.includes("Exit code: 2"));
-	assert.ok(notice.content.includes("prettier stdout diagnostic"));
-	assert.ok(notice.content.includes("Re-read them before exact edits"));
+	const [entry] = (result as any).entries;
+	assert.equal(entry.type, "custom_message");
+	assert.equal(entry.customType, "autoformat");
+	assert.equal(entry.display, false);
+	assert.ok(entry.content.includes("Exit code: 2"));
+	assert.ok(entry.content.includes("prettier stdout diagnostic"));
+	assert.ok(entry.content.includes("Re-read them before exact edits"));
+	assert.deepEqual(pi.sentMessages, []);
 });
 
 test("autoformat formats modified files at turn end", async () => {
@@ -339,7 +352,7 @@ test("autoformat formats modified files at turn end", async () => {
 	const file = `${ctx.cwd}/package.json`;
 	await writeFile(file, '{"b":2,"a":1}\n');
 
-	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
+	await pi.emit("turn_end", turnEnd(0), ctx);
 
 	assert.equal(await readFile(file, "utf8"), '{\n\t"a": 1,\n\t"b": 2\n}\n');
 	assert.deepEqual(ctx.notifications.at(-1), {
@@ -348,47 +361,91 @@ test("autoformat formats modified files at turn end", async () => {
 	});
 });
 
-test("autoformat injects sweep results into the next existing model context", async () => {
+test("autoformat appends sweep results to entries proposed by earlier handlers", async () => {
 	const pi = loadExtension(autoformatExtension, createAutoformatExec());
 	const ctx = await createContext();
 	const file = `${ctx.cwd}/package.json`;
 	await writeFile(file, '{"b":2,"a":1}\n');
-	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
-	const context = {
-		messages: [
-			{ role: "user", content: "continue", timestamp: Date.now() },
-		],
+	const earlierEntry = {
+		type: "custom",
+		customType: "other-extension",
+		data: {},
 	};
 
-	await pi.emit("context", context, ctx);
+	const [result] = await pi.emit("turn_end", turnEnd(0, [earlierEntry]), ctx);
 
-	const notice = context.messages.at(-1) as any;
-	assert.equal(notice.role, "custom");
-	assert.equal(notice.customType, "autoformat");
-	assert.equal(notice.display, false);
-	assert.ok(notice.content.includes("package.json (prettier)"));
-	assert.ok(notice.content.includes("Re-read them before exact edits"));
-	assert.deepEqual(pi.sentMessages, []);
+	const entries = (result as any).entries;
+	assert.equal(entries.length, 2);
+	assert.equal(entries[0], earlierEntry);
+	assert.equal(entries[1].type, "custom_message");
+	assert.equal(entries[1].customType, "autoformat");
+	assert.equal(entries[1].display, false);
+	assert.ok(entries[1].content.includes("package.json (prettier)"));
+	assert.ok(entries[1].content.includes("Re-read them before exact edits"));
+	assert.equal((result as any).continue, undefined);
 });
 
-test("autoformat keeps sweep context through retries and clears it after a model turn", async () => {
+test("autoformat leaves model context untouched after reporting sweep results", async () => {
 	const pi = loadExtension(autoformatExtension, createAutoformatExec());
 	const ctx = await createContext();
 	const file = `${ctx.cwd}/package.json`;
 	await writeFile(file, '{"b":2,"a":1}\n');
-	await pi.emit("turn_end", { turnIndex: 0 }, ctx);
 
-	const firstContext = { messages: [] as any[] };
-	const retryContext = { messages: [] as any[] };
-	await pi.emit("context", firstContext, ctx);
-	await pi.emit("context", retryContext, ctx);
-	await pi.emit("turn_end", { turnIndex: 1 }, ctx);
-	const followingContext = { messages: [] as any[] };
-	await pi.emit("context", followingContext, ctx);
+	const [first] = await pi.emit("turn_end", turnEnd(0), ctx);
+	const [second] = await pi.emit("turn_end", turnEnd(1), ctx);
 
-	assert.equal(firstContext.messages.at(-1)?.customType, "autoformat");
-	assert.equal(retryContext.messages.at(-1)?.customType, "autoformat");
-	assert.deepEqual(followingContext.messages, []);
+	assert.equal((first as any).entries.length, 1);
+	assert.equal(second, undefined);
+	assert.equal(prettierWriteCount(pi), 1);
+});
+
+test("autoformat reports a sweep failure once per file version", async () => {
+	const pi = loadExtension(
+		autoformatExtension,
+		createFailingAutoformatExec(),
+	);
+	const ctx = await createContext();
+	const file = `${ctx.cwd}/package.json`;
+	await writeFile(file, '{"b":2,"a":1}\n');
+
+	const [first] = await pi.emit("turn_end", turnEnd(0), ctx);
+	const [second] = await pi.emit("turn_end", turnEnd(1), ctx);
+	const later = new Date(Date.now() + 60_000);
+	await utimes(file, later, later);
+	const [afterChange] = await pi.emit("turn_end", turnEnd(2), ctx);
+
+	assert.equal((first as any).entries.length, 1);
+	assert.equal(second, undefined);
+	assert.equal((afterChange as any).entries.length, 1);
+	assert.equal(prettierWriteCount(pi), 2);
+	assert.equal(
+		ctx.notifications.filter(({ level }) => level === "warning").length,
+		2,
+	);
+});
+
+test("autoformat does not repeat a tool result formatter failure at turn end", async () => {
+	const pi = loadExtension(
+		autoformatExtension,
+		createFailingAutoformatExec(),
+	);
+	const ctx = await createContext();
+	const file = `${ctx.cwd}/package.json`;
+	await writeFile(file, '{"b":2,"a":1}\n');
+
+	await pi.emit(
+		"tool_result",
+		{
+			toolName: "write",
+			input: { path: "package.json" },
+			content: "Wrote package.json",
+		},
+		ctx,
+	);
+	const [result] = await pi.emit("turn_end", turnEnd(0), ctx);
+
+	assert.equal(result, undefined);
+	assert.equal(prettierWriteCount(pi), 1);
 });
 
 test("autoformat clears its status during session shutdown", async () => {
