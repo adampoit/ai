@@ -548,9 +548,7 @@ export default function (pi: ExtensionAPI) {
 						? `${context.percent === null ? "?" : `${context.percent.toFixed(0)}%`}/${formatCount(context.contextWindow)}`
 						: "ctx ?";
 					const model = ctx.model
-						? footerData.getAvailableProviderCount() > 1
-							? `${ctx.model.provider}/${ctx.model.id}`
-							: ctx.model.id
+						? `${ctx.model.provider}/${ctx.model.id}`
 						: "no-model";
 					const modelWithReasoning = `${model} • ${thinkingLevel}`;
 					const currentQuotaProvider = ctx.model

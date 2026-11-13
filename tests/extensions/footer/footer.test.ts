@@ -154,6 +154,27 @@ test("footer renders project, branch, status, context, model, cost, cache, and t
 	footer.dispose();
 });
 
+test("footer always includes the provider regardless of available provider count", async () => {
+	for (const providerCount of [0, 1, 2]) {
+		const pi = loadExtension(footerExtension);
+		const ctx = await createContext({
+			model: { provider: "example-provider", id: "test-model" },
+		});
+		await pi.emit("session_start", { reason: "startup" }, ctx);
+		const footerFactory = ctx.footers[0] as any;
+		const footer = footerFactory({ requestRender() {} }, ctx.ui.theme, {
+			onBranchChange: () => () => {},
+			getGitBranch: () => null,
+			getExtensionStatuses: () => new Map(),
+			getAvailableProviderCount: () => providerCount,
+		});
+
+		const output = stripAnsi(footer.render(200).join("\n"));
+		assert.ok(output.includes("example-provider/test-model"), output);
+		footer.dispose();
+	}
+});
+
 test("footer prefers subscription quota bars over session cost", async () => {
 	const originalFetch = globalThis.fetch;
 	const cases = [
