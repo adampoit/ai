@@ -14,11 +14,6 @@
     - Avoid clever tricks that sacrifice clarity
 - **Keep documentation up to date**: Update comments and docs when changing code
 
-### 2. Safety
-
-- **Treat external data sources as read-only**: CLI commands that access external data sources should be used carefully to avoid modifying any external data
-- **Avoid sudo**: You do not have elevated permissions to run commands with sudo
-
 ## Tooling
 
 ### Package Discovery & Verification
@@ -37,4 +32,4 @@
 
 ### Interactive Processes
 
-- **Use tmux for long-running or interactive terminal processes**: Do not use background bash for development servers, watch commands, REPLs, debuggers, log tails, or commands that need later inspection/input. Use the `tmux-interactive-processes` skill.
+- **Use tmux for long-running or interactive terminal processes**: Do not use background bash for development servers, watch commands, REPLs, debuggers, log tails, or commands that need later inspection/input.
