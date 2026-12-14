@@ -66,16 +66,7 @@ jobs:
                     echo "version=$(nix eval --raw .#pi-coding-agent.version)" >> "$GITHUB_OUTPUT"
                   fi
 
-            - name: Validate update
-              if: steps.update.outputs.changed == 'true'
-              run: |
-                  set -euo pipefail
-                  nix develop .#update-pi -c npm run typecheck
-                  nix develop -c npm test
-                  nix flake check --print-build-logs
-
             - name: Create pull request
-              id: create-pull-request
               if: steps.update.outputs.changed == 'true'
               uses: peter-evans/create-pull-request@v8
               with:
@@ -93,5 +84,5 @@ jobs:
                       ## Summary
                       - update the pinned upstream Pi flake release
                       - synchronize Pi extension development dependencies
-                      - run typechecking, unit tests, and flake checks
+                      - merge automatically when CI passes; assign to the repository owner if CI fails
                   labels: dependencies

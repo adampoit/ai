@@ -85,3 +85,34 @@ jobs:
 
             - name: Build flake checks
               run: nix flake check --print-build-logs
+
+    finish-pi-update:
+        name: Finish Pi update
+        needs: [test, build]
+        if: >-
+            ${{ !cancelled()
+                && github.event_name == 'pull_request'
+                && github.event.pull_request.user.login == 'not-adam[bot]'
+                && github.event.pull_request.head.repo.full_name == github.repository
+                && github.event.pull_request.head.ref == 'automation/update-pi'
+                && github.event.pull_request.base.ref == github.event.repository.default_branch }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            pull-requests: write
+        env:
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+            PR_NUMBER: ${{ github.event.pull_request.number }}
+        steps:
+            - name: Assign a failing update
+              if: needs.test.result == 'failure' || needs.build.result == 'failure'
+              env:
+                  ASSIGNEE: ${{ github.repository_owner }}
+              run: gh api "repos/{owner}/{repo}/issues/$PR_NUMBER/assignees" --method POST -f "assignees[]=$ASSIGNEE"
+
+            - name: Merge a passing update
+              if: needs.test.result == 'success' && needs.build.result == 'success' && !github.event.pull_request.draft
+              env:
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: gh pr merge "$PR_NUMBER" --squash --match-head-commit "$PR_HEAD_SHA"

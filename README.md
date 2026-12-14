@@ -139,7 +139,9 @@ The four Pi npm development dependencies must match the release pinned by the `p
 
 ## Pi Updates
 
-The scheduled `update-pi` GitHub Actions workflow pins an upstream Pi release tag, updates its flake lock, synchronizes the four npm development dependencies, validates the result, and opens a pull request. The runtime uses [Pi's upstream Nix flake](https://github.com/earendil-works/pi/blob/4a080252f06caf63a525d7873c5d94d3c23887e0/flake.nix), which builds from its checked-in dependency lockfiles rather than relying on the npm tarball's contents. Upstream's Nixpkgs inputs are retained, including its Intel macOS compatibility pin.
+The scheduled `update-pi` GitHub Actions workflow pins an upstream Pi release tag, updates its flake lock, and synchronizes the four npm development dependencies. If anything changed, it opens or updates a pull request before CI runs. CI automatically squash-merges the tested revision when the test job and both the Linux and macOS builds pass. If any of those checks fail, the PR stays open and CI assigns it to the repository owner.
+
+The runtime uses [Pi's upstream Nix flake](https://github.com/earendil-works/pi/blob/4a080252f06caf63a525d7873c5d94d3c23887e0/flake.nix), which builds from its checked-in dependency lockfiles rather than relying on the npm tarball's contents. Upstream's Nixpkgs inputs are retained, including its Intel macOS compatibility pin.
 
 To run the same update locally (omit the version for the latest stable release):
 
@@ -147,7 +149,7 @@ To run the same update locally (omit the version for the latest stable release):
 nix develop .#update-pi -c node scripts/update-pi.mjs 1.4.0
 ```
 
-Update commands and typechecking use the minimal `nix develop .#update-pi` shell; tests still use the default shell so real language servers remain available. The workflow can also be run manually with an explicit version from the Actions UI.
+The update command uses the minimal `nix develop .#update-pi` shell. PR CI uses the default shell so real language servers are available for tests. You can also run the update workflow manually with an explicit version from the Actions UI.
 
 ## License
 
