@@ -14,6 +14,7 @@ import {
 	type PowerlineTextSpan,
 } from "../components/ui/index.ts";
 import {
+	claudeCodeUsage,
 	limitingWindow,
 	openAiUsage,
 	openCodeGoUsage,
@@ -26,6 +27,7 @@ import {
 } from "./usage.ts";
 
 const BUDGET_BACKGROUND = gruvbox.bg1;
+const CLAUDE_QUOTA_REFRESH_MS = 60_000;
 const FOOTER_PRIORITY = {
 	diagnostics: 10,
 	performance: 20,
@@ -213,8 +215,9 @@ function compactStatus(key: string, text: string): string {
 	return truncateToWidth(plain, 18, "…");
 }
 
-function quotaProvider(provider: string): "openai" | "opencode-go" | undefined {
+function quotaProvider(provider: string) {
 	const normalized = provider.toLowerCase();
+	if (normalized === "claude-code") return "claude-code";
 	if (normalized.includes("openai") || normalized.includes("codex"))
 		return "openai";
 	if (normalized.includes("opencode")) return "opencode-go";
@@ -240,6 +243,7 @@ async function fetchQuota(
 	ctx: ExtensionContext,
 	exec: ExtensionAPI["exec"],
 ): Promise<ProviderUsage | undefined> {
+	if (provider === "claude-code") return claudeCodeUsage(ctx.cwd, ctx.signal);
 	const providerContext = usageProviderContext(ctx, exec);
 	if (provider === "openai") return openAiUsage(providerContext);
 	if (provider === "opencode-go") return openCodeGoUsage(providerContext);
@@ -349,7 +353,6 @@ function quotaVariants(
 			: status === "warn"
 				? gruvbox.brightYellow
 				: gruvbox.brightGreen;
-	const compact = windows.map(quotaCompact);
 	return [
 		{
 			text: windows
@@ -360,7 +363,7 @@ function quotaVariants(
 			priority: FOOTER_PRIORITY.quota,
 		},
 		{
-			text: compact.slice(0, 2).join(" · "),
+			text: windows.slice(0, 2).map(quotaCompact).join(" · "),
 			fg: color,
 			bg: BUDGET_BACKGROUND,
 			priority: FOOTER_PRIORITY.quota,
@@ -488,6 +491,7 @@ export default function (pi: ExtensionAPI) {
 			let quotaKey: ReturnType<typeof quotaProvider>;
 			let quotaLoading = false;
 			let quotaStale = true;
+			let quotaRequestedAt = 0;
 
 			markQuotaStale = () => {
 				quotaStale = true;
@@ -499,7 +503,15 @@ export default function (pi: ExtensionAPI) {
 					? quotaProvider(ctx.model.provider)
 					: undefined;
 				if (!provider || quotaLoading) return;
-				if (provider === quotaKey && !quotaStale) return;
+				const now = Date.now();
+				if (
+					provider === quotaKey &&
+					(provider === "claude-code"
+						? now - quotaRequestedAt < CLAUDE_QUOTA_REFRESH_MS
+						: !quotaStale)
+				)
+					return;
+				quotaRequestedAt = now;
 				const providerChanged = provider !== quotaKey;
 				quotaKey = provider;
 				if (providerChanged) quota = undefined;
@@ -555,11 +567,18 @@ export default function (pi: ExtensionAPI) {
 						? quotaProvider(ctx.model.provider)
 						: undefined;
 					const cacheStats = sessionCacheStats(ctx);
-					const costOptions = sessionCostVariants(ctx);
+					const currentQuota =
+						currentQuotaProvider === quotaKey ? quota : undefined;
+					const costOptions =
+						currentQuotaProvider === "claude-code"
+							? []
+							: sessionCostVariants(ctx);
 					const quotaOptions = quotaVariants(
-						quota,
+						currentQuota,
 						currentQuotaProvider ?? "quota",
-						quotaLoading,
+						currentQuotaProvider === quotaKey &&
+							quotaLoading &&
+							!currentQuota,
 					);
 
 					const importantRight = [modelSegment(modelWithReasoning)];
@@ -582,7 +601,7 @@ export default function (pi: ExtensionAPI) {
 					let performanceIndex = 0;
 					const hasSubscriptionQuota =
 						currentQuotaProvider !== undefined &&
-						quota?.status === "ok";
+						currentQuota?.status === "ok";
 					let showCost =
 						costOptions.length > 0 && !hasSubscriptionQuota;
 					let showQuota =

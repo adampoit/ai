@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import {
 	readStoredCredential,
 	type ExtensionAPI,
@@ -719,6 +720,151 @@ export async function openCodeGoUsage(
 			};
 }
 
+const CLAUDE_QUOTA_WINDOWS = [
+	["five_hour", "5h"],
+	["seven_day", "week"],
+	["seven_day_oauth_apps", "apps week"],
+	["seven_day_opus", "Opus week"],
+	["seven_day_sonnet", "Sonnet week"],
+] as const;
+const CLAUDE_USAGE_REQUEST_ID = "pi-footer-usage";
+
+function claudeQuotaUnavailable(): UsageSnapshot {
+	return { status: "unavailable" };
+}
+
+function parseClaudeUsage(stdout: string): UsageSnapshot {
+	for (const line of stdout.split("\n")) {
+		let event: unknown;
+		try {
+			event = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		const reply = nested(event, ["response"]);
+		if (
+			nested(event, ["type"]) !== "control_response" ||
+			!isObject(reply) ||
+			reply.request_id !== CLAUDE_USAGE_REQUEST_ID
+		)
+			continue;
+		const usage = reply.response;
+		if (
+			reply.subtype !== "success" ||
+			!isObject(usage) ||
+			typeof usage.subscription_type !== "string" ||
+			!usage.subscription_type ||
+			usage.rate_limits_available !== true
+		)
+			return claudeQuotaUnavailable();
+
+		const windows: UsageWindow[] = [];
+		for (const [key, label] of CLAUDE_QUOTA_WINDOWS) {
+			const window = nested(usage, ["rate_limits", key]);
+			if (!isObject(window)) continue;
+			const used = window.utilization;
+			if (
+				typeof used !== "number" ||
+				!Number.isFinite(used) ||
+				used < 0 ||
+				used > 100
+			)
+				continue;
+			const reset =
+				typeof window.resets_at === "string"
+					? Date.parse(window.resets_at)
+					: undefined;
+			windows.push({
+				label,
+				percentRemaining: 100 - used,
+				resetAt:
+					reset !== undefined && Number.isFinite(reset)
+						? new Date(reset).toISOString()
+						: undefined,
+			});
+		}
+		return windows.length
+			? { status: "ok", windows }
+			: claudeQuotaUnavailable();
+	}
+	return claudeQuotaUnavailable();
+}
+
+export function claudeCodeUsage(
+	cwd: string,
+	signal?: AbortSignal,
+): Promise<UsageSnapshot> {
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		CLAUDE_CONFIG_DIR:
+			process.env.PI_CLAUDE_CODE_CONFIG_DIR ||
+			process.env.CLAUDE_CONFIG_DIR,
+		DISABLE_AUTOUPDATER: "1",
+		DISABLE_TELEMETRY: "1",
+		DISABLE_ERROR_REPORTING: "1",
+		CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: "1",
+		CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+	};
+	if (
+		env.ANTHROPIC_AUTH_TOKEN ||
+		env.ANTHROPIC_BASE_URL ||
+		env.ANTHROPIC_FOUNDRY_API_KEY ||
+		[
+			env.CLAUDE_CODE_USE_BEDROCK,
+			env.CLAUDE_CODE_USE_VERTEX,
+			env.CLAUDE_CODE_USE_FOUNDRY,
+		].some((value) => !!value && !/^(0|false|no|off)$/i.test(value.trim()))
+	)
+		return Promise.resolve(claudeQuotaUnavailable());
+	delete env.ANTHROPIC_API_KEY;
+
+	return new Promise((resolve) => {
+		const child = execFile(
+			env.PI_CLAUDE_CODE_COMMAND || "claude",
+			[
+				"-p",
+				"--input-format",
+				"stream-json",
+				"--output-format",
+				"stream-json",
+				"--verbose",
+				"--tools",
+				"",
+				"--setting-sources",
+				"",
+				"--strict-mcp-config",
+				"--mcp-config",
+				'{"mcpServers":{}}',
+				"--disable-slash-commands",
+				"--no-session-persistence",
+			],
+			{ cwd, env, signal, timeout: 8_000, killSignal: "SIGKILL" },
+			(error, stdout) =>
+				resolve(
+					error ? claudeQuotaUnavailable() : parseClaudeUsage(stdout),
+				),
+		);
+		child.stdin?.on("error", () => {});
+		// The SDK's experimental usage request works without sending a model prompt.
+		child.stdin?.end(
+			[
+				{
+					type: "control_request",
+					request_id: "pi-footer-init",
+					request: { subtype: "initialize" },
+				},
+				{
+					type: "control_request",
+					request_id: CLAUDE_USAGE_REQUEST_ID,
+					request: { subtype: "get_usage", skip_behaviors: true },
+				},
+			]
+				.map((request) => JSON.stringify(request) + "\n")
+				.join(""),
+		);
+	});
+}
+
 const builtInProviders: UsageProviderRegistrationInput[] = [
 	{
 		id: "openai",
@@ -732,6 +878,12 @@ const builtInProviders: UsageProviderRegistrationInput[] = [
 		description: "OpenCode Go dashboard or API-key quotas.",
 		timeoutMs: 60_000,
 		load: openCodeGoUsage,
+	},
+	{
+		id: "claude-code",
+		label: "Claude Code",
+		description: "Subscription quotas from the signed-in Claude Code CLI.",
+		load: ({ cwd, signal }) => claudeCodeUsage(cwd, signal),
 	},
 ];
 

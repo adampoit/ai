@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stripAnsi } from "../../../nix/pi-coding-agent/components/ui/index.ts";
 import usageExtension, {
 	openAiUsage,
 	quotaPace,
@@ -8,6 +9,7 @@ import usageExtension, {
 	resetEta,
 } from "../../../nix/pi-coding-agent/extensions/usage.ts";
 import { registerUsageProvider } from "../../../nix/pi-coding-agent/usage-contract.ts";
+import { fakeClaude } from "../claude-fixture.ts";
 import {
 	assertPublicSurface,
 	createContext,
@@ -15,6 +17,14 @@ import {
 	loadExtension,
 	runCommand,
 } from "../helpers.ts";
+
+test.beforeEach((t) => {
+	if (!("mock" in t)) return;
+	t.mock.property(process, "env", {
+		...process.env,
+		PI_CLAUDE_CODE_COMMAND: "/dev/null/claude",
+	});
+});
 
 test("usage extension registers its public surface", () => {
 	const pi = loadExtension(usageExtension);
@@ -96,6 +106,68 @@ test("usage command renders subscription and local session usage", async () => {
 	assert.ok(output.includes("3.7k tokens"), output);
 	assert.ok(output.includes("$0.05"), output);
 });
+
+test(
+	"usage shows Claude Code quota with a different model selected",
+	{ timeout: 5_000 },
+	async (t) => {
+		await fakeClaude(t);
+		t.mock.method(Date, "now", () => Date.parse("2026-12-14T12:00:00Z"));
+		const resetAt = "2026-12-14T12:45:00Z";
+		process.env.TEST_CLAUDE_USAGE = JSON.stringify({
+			subscription_type: "max",
+			rate_limits_available: true,
+			rate_limits: { five_hour: { utilization: 25, resets_at: resetAt } },
+		});
+
+		const pi = loadExtension(usageExtension);
+		const ctx = await createContext({
+			model: { provider: "copilot", id: "test-model" },
+		});
+		let lines: string[] = [];
+		ctx.ui.custom = async (factory: any) => {
+			await new Promise<void>((resolve) => {
+				const render = () => view.render(160).map(stripAnsi);
+				const view: { render(width: number): string[] } = factory(
+					{
+						requestRender() {
+							const current = render();
+							if (
+								current.some(
+									(line) =>
+										line.includes("Claude Code") &&
+										!line.includes("loading"),
+								)
+							) {
+								lines = current;
+								resolve();
+							}
+						},
+					},
+					ctx.ui.theme,
+					{ matches: () => false },
+					() => {},
+				);
+				assert.match(render().join("\n"), /loading\s+Claude Code/);
+			});
+			return undefined as never;
+		};
+
+		await runCommand(pi, "usage", "", ctx);
+
+		const claudeHeading = lines.findIndex((line) =>
+			line.includes("Claude Code"),
+		);
+		const quotaLine = lines[claudeHeading + 1];
+		assert.match(quotaLine, /45m\s+75% remaining/);
+		assert.ok(
+			quotaLine.includes(
+				`· resets ${resetDate({ label: "5h", resetAt })}`,
+			),
+			quotaLine,
+		);
+	},
+);
 
 test("quota windows expose exact reset dates alongside reset ETAs", () => {
 	const resetAt = "2030-01-02T03:04:05.000Z";

@@ -56,6 +56,12 @@ programs.pi-coding-agent.settings.enabledModels = [
 ];
 ```
 
+`/usage` shows subscription quota and reset times reported by the signed-in
+Claude Code CLI, regardless of the selected model. The custom footer shows
+that quota when a `claude-code` model is selected. The quota check does not
+send a model prompt. If the CLI cannot report plan limits, the footer shows
+`quota unavailable` instead of an estimated API cost.
+
 The bundled autoformatter can be disabled for an individual project with a
 project-local Pi setting:
 
