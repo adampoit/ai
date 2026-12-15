@@ -157,6 +157,12 @@ nix develop .#update-pi -c node scripts/update-pi.mjs 1.4.0
 
 The update command uses the minimal `nix develop .#update-pi` shell. PR CI uses the default shell so real language servers are available for tests. You can also run the update workflow manually with an explicit version from the Actions UI.
 
+## Kotlin LSP Updates
+
+The daily `update-kotlin-lsp` workflow checks the [official JetBrains releases](https://github.com/Kotlin/kotlin-lsp/releases). When a newer build is available, it opens or updates a PR with the version and all four published archive checksums in `nix/kotlin-lsp-pin.json`. CI builds the updated package on Linux and macOS, runs the existing Linux integration tests, and squash-merges it only if all checks pass. Failed updates stay open and are assigned to the repository owner.
+
+Run the workflow manually from Actions or run `node scripts/update-kotlin-lsp.ts` locally with Node.js 24. JetBrains preview builds expire at runtime; if a replacement isn't published in time, automation can't prevent a gap.
+
 ## License
 
 MIT
