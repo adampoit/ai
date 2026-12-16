@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 
 export const STATE_VERSION = 2;
@@ -30,7 +29,9 @@ export const jobIdSchema = Type.String({
 });
 
 export const conditionSchema = Type.Object({
-	type: StringEnum(["shell_idle", "output_matches", "pane_dead"] as const),
+	type: Type.Enum(["shell_idle", "output_matches", "pane_dead"], {
+		type: "string",
+	}),
 	generation: Type.Optional(
 		Type.Integer({
 			description:
@@ -45,7 +46,7 @@ export const conditionSchema = Type.Object({
 			minLength: 1,
 		}),
 	),
-	mode: Type.Optional(StringEnum(["literal", "regex"] as const)),
+	mode: Type.Optional(Type.Enum(["literal", "regex"], { type: "string" })),
 	historical: Type.Optional(
 		Type.Boolean({
 			description:
@@ -151,17 +152,9 @@ export type InputParams = Static<typeof inputSchema>;
 export type FollowupParams = Static<typeof followupSchema>;
 
 export type SessionStateName =
-	| "starting"
-	| "idle"
-	| "active"
-	| "dead"
-	| "removed";
+	"starting" | "idle" | "active" | "dead" | "removed";
 export type WaitReason =
-	| "shell_idle"
-	| "output_match"
-	| "pane_dead"
-	| "timeout"
-	| "cancelled";
+	"shell_idle" | "output_match" | "pane_dead" | "timeout" | "cancelled";
 
 export type JobOwner = {
 	sessionId: string;
