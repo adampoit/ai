@@ -1,5 +1,4 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { gruvbox, ToolShell } from "../../components/index.ts";
 import {
@@ -32,7 +31,8 @@ const diagnosticSchema = Type.Object({
 		),
 	),
 	scope: Type.Optional(
-		StringEnum(["changed", "all"] as const, {
+		Type.Enum(["changed", "all"], {
+			type: "string",
 			description:
 				"Use changed files or all tracked files when files is omitted.",
 		}),

@@ -18,7 +18,7 @@ initTheme(undefined, false);
 
 const ui = { requestRender() {} } as any;
 
-function plain(lines: string[]): string {
+function plain(lines: readonly string[]): string {
 	return lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
 }
 

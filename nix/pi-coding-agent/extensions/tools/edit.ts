@@ -95,7 +95,7 @@ class DeltaDiff extends CachedComponent implements ExpansionAwareComponent {
 			rendered = new Text(this.warning(message), 0, 0, this.background);
 		}
 
-		return rendered.render(width);
+		return [...rendered.render(width)];
 	}
 }
 
@@ -457,14 +457,12 @@ export default function registerEditTool(pi: ExtensionAPI) {
 				const requestKey = argsKey;
 				void Promise.resolve()
 					.then(() => computePreviewDiff(previewInput, context.cwd))
-					.catch(
-						(error): Preview => ({
-							error:
-								error instanceof Error
-									? error.message
-									: String(error),
-						}),
-					)
+					.catch((error): Preview => ({
+						error:
+							error instanceof Error
+								? error.message
+								: String(error),
+					}))
 					.then((preview) => {
 						if (state.previewArgsKey !== requestKey) return;
 						state.preview = preview;

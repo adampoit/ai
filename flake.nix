@@ -3,7 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    pi.url = "github:earendil-works/pi/v1.4.0";
+    pi.url = "github:earendil-works/pi/v1.10.0";
     unified-review = {
       url = "github:adampoit/unified-review.nvim";
       inputs.nixpkgs.follows = "nixpkgs";
