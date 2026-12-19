@@ -62,6 +62,30 @@ that quota when a `claude-code` model is selected. The quota check does not
 send a model prompt. If the CLI cannot report plan limits, the footer shows
 `quota unavailable` instead of an estimated API cost.
 
+### Computer use with Cua Driver
+
+The `cua-driver` extension registers [Cua Driver](https://cua.ai/docs/cua-driver)
+as a `deferred` MCP server when it finds an installation, and the `cua-driver`
+skill teaches the agent how to use it. Without an installation, nothing is
+registered. Cua Driver is installed outside Nix with its official installers:
+the macOS app bundle must live in `/Applications` to keep its permission grants,
+and on WSL the agent drives the Windows desktop.
+
+| Host        | Install                                                                                              | Driven desktop |
+| ----------- | ---------------------------------------------------------------------------------------------------- | -------------- |
+| macOS       | `/bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"`, then `cua-driver permissions grant` | macOS          |
+| WSL (NixOS) | In Windows PowerShell (not WSL): `irm https://cua.ai/driver/install.ps1 \| iex`                      | Windows        |
+| Linux       | `install.sh` as on macOS; needs X11/XWayland and AT-SPI                                              | Linux          |
+
+On WSL the extension uses `cua-driver.exe` from `PATH`, or the installer's
+`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin`, through WSL interop. `CUA_*` and
+`DO_NOT_TRACK` variables set in Pi's environment are forwarded to it through
+`WSLENV`. The driver sends telemetry by default; `cua-driver telemetry disable`
+turns it off persistently. If no Windows install is found, a Linux install is
+used.
+
+Run `/reload` after installing, then check the server in `/mcp`.
+
 The bundled autoformatter can be disabled for an individual project with a
 project-local Pi setting:
 
