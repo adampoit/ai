@@ -296,6 +296,8 @@ Do not rely on PID alone if a practical process-identity check is available. Rec
 
 Legacy jobs without ownership metadata may be cleaned only when safely identifiable as completed/dead. Do not kill an unowned running job merely because it is old.
 
+Startup recovery cannot reach jobs recorded in a state directory that no later Pi process scans, such as a throwaway `PI_TMUX_JOB_STATE_DIR`. The output sink therefore also polls the owner PID and kills its own session by exact name on the recorded tmux socket once that process is gone, retrying until the session ends. A reused PID can only delay this cleanup.
+
 No age-based retention timeout is required.
 
 ## Durable State

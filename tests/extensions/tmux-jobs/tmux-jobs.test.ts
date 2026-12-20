@@ -911,6 +911,34 @@ test("non-reload Pi session shutdown reasons clean owned tmux sessions", async (
 	}
 });
 
+test("a job ends its own tmux session when its owner exits without cleanup", async (t) => {
+	if (!(await hasTmux())) return t.skip("tmux is not installed");
+	const { stdout } = await execFileAsync(
+		process.execPath,
+		[
+			"--import",
+			"tsx",
+			join(import.meta.dirname, "abandoned-owner.fixture.ts"),
+		],
+		{ encoding: "utf8", timeout: 30_000 },
+	);
+	const abandoned = JSON.parse(stdout) as {
+		jobId: string;
+		stateDirectory: string;
+	};
+	const session = `agent-${abandoned.jobId}`;
+	t.after(async () => {
+		await realExec("tmux", ["kill-session", "-t", `=${session}`], {});
+		await rm(abandoned.stateDirectory, { recursive: true, force: true });
+	});
+	await waitUntil(
+		async () =>
+			(await realExec("tmux", ["has-session", "-t", `=${session}`], {}))
+				.code !== 0,
+		10_000,
+	);
+});
+
 test("startup reclaims a dead owner but leaves a demonstrably live foreign owner alone", async (t) => {
 	if (!(await hasTmux())) return t.skip("tmux is not installed");
 	const pi = loadExtension(tmuxJobsExtension, realExec);

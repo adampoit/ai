@@ -11,6 +11,7 @@ export const OUTPUT_READ_BYTES = 48 * 1024;
 export const MAX_DURABLE_OUTPUT_BYTES = 1024 * 1024;
 export const SHELL_START_TIMEOUT_MS = 10_000;
 export const OUTPUT_MARKER_TIMEOUT_MS = 1_000;
+export const OWNER_CHECK_INTERVAL_MS = 2_000;
 export const OUTPUT_MARKER_OSC = 7770;
 export const COMMAND_START_TIMEOUT_MS = 10_000;
 export const WATCH_STATUS_KEY = "tmux-jobs";

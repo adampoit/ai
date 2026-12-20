@@ -29,6 +29,7 @@ import {
 	COMMAND_START_TIMEOUT_MS,
 	MAX_DURABLE_OUTPUT_BYTES,
 	OUTPUT_MARKER_OSC,
+	OWNER_CHECK_INTERVAL_MS,
 	RUNTIME_TOKEN,
 	SHELL_START_TIMEOUT_MS,
 	STATE_VERSION,
@@ -95,6 +96,9 @@ const crypto = require("node:crypto");
 const outputPath = process.argv[2];
 const statePath = process.argv[3];
 const marker = Buffer.from("\\x1b]${OUTPUT_MARKER_OSC};" + process.argv[4] + ":");
+const ownerPid = Number(process.argv[5]);
+const tmuxSocket = process.argv[6];
+const sessionName = process.argv[7];
 const maximumBytes = ${MAX_DURABLE_OUTPUT_BYTES};
 const maximumMarkerBytes = marker.length + 20;
 let output = Buffer.alloc(0);
@@ -177,6 +181,29 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => { append(pending); flush(); process.exit(0); });
 process.stdin.on("error", () => process.exit(1));
 setInterval(flush, 1000).unref();
+
+function ownerIsAlive() {
+  try {
+    process.kill(ownerPid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+// Startup recovery only scans the current state directory, so jobs started
+// from a throwaway PI_TMUX_JOB_STATE_DIR would otherwise outlive their owner.
+let killing = false;
+setInterval(() => {
+  if (killing || ownerIsAlive()) return;
+  killing = true;
+  flush();
+  require("node:child_process").execFile(
+    "tmux",
+    ["-S", tmuxSocket, "kill-session", "-t", "=" + sessionName],
+    (error) => { if (error) killing = false; },
+  );
+}, ${OWNER_CHECK_INTERVAL_MS}).unref();
 `;
 }
 
@@ -338,6 +365,13 @@ export async function createJob(
 			["set-option", "-w", "-t", sessionName, "remain-on-exit", "off"],
 			signal,
 		);
+		const tmuxSocket = (
+			await runTmux(
+				pi,
+				["display-message", "-p", "-t", target, "#{socket_path}"],
+				signal,
+			)
+		).trim();
 		await runTmux(
 			pi,
 			[
@@ -351,6 +385,9 @@ export async function createJob(
 					outputPath(id),
 					outputStatePath(id),
 					markerToken,
+					String(process.pid),
+					tmuxSocket,
+					sessionName,
 				]
 					.map(shellQuote)
 					.join(" "),
