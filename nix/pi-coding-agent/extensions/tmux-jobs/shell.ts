@@ -28,6 +28,7 @@ import {
 import {
 	COMMAND_START_TIMEOUT_MS,
 	MAX_DURABLE_OUTPUT_BYTES,
+	OUTPUT_MARKER_OSC,
 	RUNTIME_TOKEN,
 	SHELL_START_TIMEOUT_MS,
 	STATE_VERSION,
@@ -38,10 +39,11 @@ import {
 	type StartParams,
 } from "./types.ts";
 
-function controlledShellRc(jobId: string): string {
+function controlledShellRc(jobId: string, markerToken: string): string {
 	return `set +e
 umask 077
 __pi_events=${shellQuote(shellEventsPath(jobId))}
+__pi_marker=${shellQuote(`\\033]${OUTPUT_MARKER_OSC};${markerToken}:`)}
 __pi_generation=0
 __pi_active=0
 __pi_prompt_armed=0
@@ -64,6 +66,7 @@ __pi_debug() {
 __pi_precmd() {
   local exit_code=$?
   if [[ "$__pi_active" -eq 1 ]]; then
+    printf '%b%s\\a' "$__pi_marker" "$__pi_generation"
     __pi_emit "{\\"type\\":\\"command_finished\\",\\"generation\\":$__pi_generation,\\"exitCode\\":$exit_code}"
     __pi_active=0
   elif [[ "$__pi_ready" -eq 0 ]]; then
@@ -91,9 +94,13 @@ function outputSinkScript(): string {
 const crypto = require("node:crypto");
 const outputPath = process.argv[2];
 const statePath = process.argv[3];
+const marker = Buffer.from("\\x1b]${OUTPUT_MARKER_OSC};" + process.argv[4] + ":");
 const maximumBytes = ${MAX_DURABLE_OUTPUT_BYTES};
+const maximumMarkerBytes = marker.length + 20;
 let output = Buffer.alloc(0);
+let pending = Buffer.alloc(0);
 let totalBytes = 0;
+let finishedOffsets = [];
 let dirty = false;
 
 function atomicWrite(path, data) {
@@ -110,18 +117,64 @@ function flush() {
     totalBytes,
     retainedBytes: output.length,
     updatedAt: Date.now(),
+    finishedOffsets,
   }) + "\\n");
   dirty = false;
 }
 
-process.stdin.on("data", (chunk) => {
-  totalBytes += chunk.length;
-  output = Buffer.concat([output, chunk]);
+function append(bytes) {
+  if (!bytes.length) return;
+  totalBytes += bytes.length;
+  output = Buffer.concat([output, bytes]);
   if (output.length > maximumBytes) output = output.subarray(output.length - maximumBytes);
   dirty = true;
+}
+
+function partialMarkerLength(data) {
+  for (let length = Math.min(data.length, marker.length - 1); length > 0; length--) {
+    if (data.subarray(data.length - length).equals(marker.subarray(0, length))) return length;
+  }
+  return 0;
+}
+
+// The shell writes this marker when a command finishes. It arrives in byte
+// order with pane output, so its offset separates that command's output from
+// later output even when the sink flushes after the shell event.
+function consume(chunk) {
+  let data = Buffer.concat([pending, chunk]);
+  pending = Buffer.alloc(0);
+  for (;;) {
+    const start = data.indexOf(marker);
+    if (start < 0) {
+      const partial = partialMarkerLength(data);
+      append(data.subarray(0, data.length - partial));
+      pending = data.subarray(data.length - partial);
+      return;
+    }
+    append(data.subarray(0, start));
+    data = data.subarray(start);
+    const end = data.indexOf(0x07, marker.length);
+    if (end < 0 && data.length < maximumMarkerBytes) {
+      pending = data;
+      return;
+    }
+    const generation = end < 0 ? "" : data.subarray(marker.length, end).toString();
+    if (end >= 0 && end < maximumMarkerBytes && /^[0-9]+$/.test(generation)) {
+      finishedOffsets = [...finishedOffsets.slice(-15), [Number(generation), totalBytes]];
+      dirty = true;
+      data = data.subarray(end + 1);
+    } else {
+      append(data.subarray(0, 1));
+      data = data.subarray(1);
+    }
+  }
+}
+
+process.stdin.on("data", (chunk) => {
+  consume(chunk);
   flush();
 });
-process.stdin.on("end", () => { flush(); process.exit(0); });
+process.stdin.on("end", () => { append(pending); flush(); process.exit(0); });
 process.stdin.on("error", () => process.exit(1));
 setInterval(flush, 1000).unref();
 `;
@@ -241,6 +294,7 @@ export async function createJob(
 		eventOffset: 0,
 		updatedAt: createdAt,
 	};
+	const markerToken = randomUUID().replace(/-/g, "");
 	const rcfile = join(directory, "bashrc");
 	const outputSink = join(directory, "output-sink.cjs");
 
@@ -258,7 +312,7 @@ export async function createJob(
 		writeFile(commandHistoryPath(id), "", { mode: 0o600 }),
 		writeFile(shellEventsPath(id), "", { mode: 0o600 }),
 		writeFile(outputPath(id), "", { mode: 0o600 }),
-		writeFile(rcfile, controlledShellRc(id), { mode: 0o600 }),
+		writeFile(rcfile, controlledShellRc(id, markerToken), { mode: 0o600 }),
 		writeFile(outputSink, outputSinkScript(), { mode: 0o700 }),
 	]);
 	await chmod(outputSink, 0o700);
@@ -291,7 +345,15 @@ export async function createJob(
 				"-o",
 				"-t",
 				target,
-				`${shellQuote(process.execPath)} ${shellQuote(outputSink)} ${shellQuote(outputPath(id))} ${shellQuote(outputStatePath(id))}`,
+				[
+					process.execPath,
+					outputSink,
+					outputPath(id),
+					outputStatePath(id),
+					markerToken,
+				]
+					.map(shellQuote)
+					.join(" "),
 			],
 			signal,
 		);

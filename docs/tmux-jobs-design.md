@@ -127,6 +127,8 @@ Requirements:
 
 Store a monotonically increasing output byte offset or sequence number. A new `output_matches` condition records the current offset and searches only later output unless the caller explicitly requests historical matching.
 
+Shell events and pane output travel separate pipes, so an idle shell may be observed before its command's output reaches the durable log. When a command finishes, the controlled shell writes a private OSC marker carrying a per-job token into the pane. The output sink strips it and records the byte offset at which it arrived. A condition registered on an idle shell starts at that command's marker offset, waiting briefly for it if necessary.
+
 ## Event-driven Waiting
 
 Internal polling is acceptable; periodic model turns are not.
@@ -156,11 +158,7 @@ Suggested result reasons:
 
 ```ts
 type WaitReason =
-	| "shell_idle"
-	| "output_match"
-	| "pane_dead"
-	| "timeout"
-	| "cancelled";
+	"shell_idle" | "output_match" | "pane_dead" | "timeout" | "cancelled";
 ```
 
 A timeout is a safety boundary for one wait operation. It must not be interpreted as command completion, session idleness, or an input prompt. It also must not become an instruction for the model to poll every fixed interval.
