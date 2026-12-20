@@ -15,6 +15,7 @@ import {
 import {
 	DEFAULT_OUTPUT_LINES,
 	DEFAULT_WAIT_SECONDS,
+	OUTPUT_MARKER_TIMEOUT_MS,
 	type CommandState,
 	type ConditionMatch,
 	type Job,
@@ -41,7 +42,12 @@ export async function materializeConditions(
 	if (!requested.some((condition) => condition.type === "pane_dead")) {
 		requested.push({ type: "pane_dead" });
 	}
-	const currentOffset = (await readOutputState(job.metadata.id)).totalBytes;
+	const currentOffset = requested.some(
+		(condition) =>
+			condition.type === "output_matches" && !condition.historical,
+	)
+		? await registrationOffset(job)
+		: 0;
 	return requested.map((condition) => {
 		if (
 			condition.type === "shell_idle" &&
@@ -61,6 +67,23 @@ export async function materializeConditions(
 		}
 		return { ...condition };
 	});
+}
+
+// Shell events and pane output travel separate pipes, so the finished
+// command's output may still be in flight when an idle shell is observed.
+async function registrationOffset(job: Job): Promise<number> {
+	const finished =
+		job.session.state === "idle" ? job.session.generation : undefined;
+	const deadline = Date.now() + OUTPUT_MARKER_TIMEOUT_MS;
+	for (;;) {
+		const state = await readOutputState(job.metadata.id);
+		const marker = state.finishedOffsets?.find(
+			([generation]) => generation === finished,
+		);
+		if (marker) return marker[1];
+		if (!finished || Date.now() >= deadline) return state.totalBytes;
+		await abortableDelay(pollMilliseconds());
+	}
 }
 
 export async function matchConditions(

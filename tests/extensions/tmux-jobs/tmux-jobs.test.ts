@@ -616,6 +616,92 @@ test("output waits match only output produced after registration, including prom
 	);
 });
 
+test("output waits exclude a finished command's output and keep markers out of durable output", async (t) => {
+	if (!(await hasTmux())) return t.skip("tmux is not installed");
+	const pi = loadExtension(tmuxJobsExtension, realExec);
+	const ctx = await createContext();
+	await pi.emit("session_start", { reason: "startup" }, ctx);
+	let jobId: string | undefined;
+	t.after(async () => {
+		await cleanupIfPresent(pi, ctx, jobId);
+		await pi.emit("session_shutdown", { reason: "reload" }, ctx);
+	});
+
+	const started = await executeTool(
+		pi,
+		"start_tmux_job",
+		{
+			command: "sleep 0.3; printf 'first-output\\n'",
+			name: `markers-${process.pid}`,
+		},
+		ctx,
+	);
+	jobId = String(started.details.jobId);
+	const first = await executeTool(
+		pi,
+		"wait_for_tmux_job",
+		{
+			job_id: jobId,
+			until: [
+				{
+					type: "output_matches",
+					pattern: "first-output",
+					generation: started.details.generation,
+				},
+			],
+			timeout_seconds: 5,
+		},
+		ctx,
+	);
+	assert.equal(first.details.reason, "output_match");
+
+	const second = await executeTool(
+		pi,
+		"run_tmux_job_command",
+		{
+			job_id: jobId,
+			command: "sleep 0.2; printf 'second-output\\n'",
+		},
+		ctx,
+	);
+	await executeTool(
+		pi,
+		"wait_for_tmux_job",
+		{
+			job_id: jobId,
+			until: [
+				{ type: "shell_idle", generation: second.details.generation },
+			],
+		},
+		ctx,
+	);
+	const stale = await executeTool(
+		pi,
+		"wait_for_tmux_job",
+		{
+			job_id: jobId,
+			until: [{ type: "output_matches", pattern: "second-output" }],
+			timeout_seconds: 1,
+		},
+		ctx,
+	);
+	assert.equal(stale.details.reason, "timeout");
+
+	const output = await readFile(
+		join(jobDirectory(jobId), "output.log"),
+		"utf8",
+	);
+	assert.match(output, /second-output/);
+	assert.doesNotMatch(output, /\x1b\]7770;/);
+	const state = JSON.parse(
+		await readFile(join(jobDirectory(jobId), "output-state.json"), "utf8"),
+	);
+	assert.deepEqual(
+		state.finishedOffsets.map(([generation]: [number]) => generation),
+		[1, 2],
+	);
+});
+
 test("persistent watches survive reload, update the widget, and trigger exactly once", async (t) => {
 	if (!(await hasTmux())) return t.skip("tmux is not installed");
 	const firstPi = loadExtension(tmuxJobsExtension, realExec);
