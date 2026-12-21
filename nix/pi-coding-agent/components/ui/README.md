@@ -40,7 +40,7 @@ return presentation;
 
 `ToolPresentation.render()` emits only its rich body as a safe fallback. The adapter recognizes it through `Symbol.for(...)`, not `instanceof`, so reloads and duplicate module instances remain safe.
 
-The prototype adapter is intentionally limited to `ToolExecutionComponent` and validated against Pi 0.80.5, which is pinned in `package.json`. Incompatible internals produce a focused startup error rather than mixed framing.
+The prototype adapter is intentionally limited to `ToolExecutionComponent` and depends on its internal fields, which are checked at runtime. Incompatible internals produce a focused startup error rather than mixed framing.
 
 ## Conventions
 

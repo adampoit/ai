@@ -5,7 +5,6 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
 	DefaultResourceLoader,
 	type ExtensionAPI,
-	VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {
 	COPILOT_BRIDGE_CONTEXT_EVENT,
@@ -33,7 +32,6 @@ const MAX_TOTAL_BYTES = 192 * 1024;
 const RESOURCE_LOADER_PATCH = Symbol.for(
 	"pi-copilot-bridge.resource-loader-patch",
 );
-const SUPPORTED_PI_VERSION_PREFIX = "0.80.";
 const PATH_INSTRUCTIONS_HEADER = "GitHub Copilot path-specific instructions";
 
 type InstructionFile = {
@@ -284,21 +282,16 @@ function patchResourceLoaderContextFiles() {
 	 * before_agent_start/context injection is insufficient because startup UI and
 	 * context viewers read DefaultResourceLoader before the first prompt. Pi's SDK
 	 * offers agentsFilesOverride only when constructing the loader, which an
-	 * extension cannot control. Keep this patch in sync with Pi 0.80.x's
-	 * DefaultResourceLoader#getAgentsFiles() contract. Compatibility failures warn
-	 * and fall back to Pi's unmodified result so context loading can still proceed.
+	 * extension cannot control. The patch relies only on the
+	 * DefaultResourceLoader#getAgentsFiles() contract, verified at runtime.
+	 * Compatibility failures warn and fall back to Pi's unmodified result so
+	 * context loading can still proceed.
 	 */
 	const prototype = DefaultResourceLoader.prototype as unknown as Record<
 		PropertyKey,
 		unknown
 	>;
 	if (prototype[RESOURCE_LOADER_PATCH]) return;
-
-	if (!VERSION.startsWith(SUPPORTED_PI_VERSION_PREFIX)) {
-		console.warn(
-			`Copilot bridge resource-loader patch was written for Pi ${SUPPORTED_PI_VERSION_PREFIX}x; running ${VERSION}. Verifying compatibility at runtime.`,
-		);
-	}
 
 	const original = prototype.getAgentsFiles;
 	if (typeof original !== "function") {

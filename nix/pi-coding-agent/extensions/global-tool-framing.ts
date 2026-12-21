@@ -9,9 +9,6 @@ import {
 	type ToolShellOptions,
 } from "../components/index.ts";
 
-/** Pi 0.80.5 is pinned in package.json and is the implementation validated here. */
-export const SUPPORTED_PI_TOOL_FRAME_VERSION = "0.80.5";
-
 const PATCH = Symbol.for("adam.poit.pi.global-tool-framing.patch.v1");
 const FRAME = Symbol.for("adam.poit.pi.global-tool-framing.frame.v1");
 
@@ -222,8 +219,7 @@ function assertCompatibleInstance(instance: ToolExecutionInternals): void {
 
 function compatibilityError(reason: string): Error {
 	return new Error(
-		`Global tool framing is incompatible with this Pi build (${reason}). ` +
-			`Supported Pi version: ${SUPPORTED_PI_TOOL_FRAME_VERSION}.`,
+		`Global tool framing is incompatible with this Pi build (${reason}).`,
 	);
 }
 
