@@ -95,6 +95,7 @@
       '';
     kotlinLsp = pkgs: pkgs.callPackage ./nix/kotlin-lsp.nix {};
     piPackage = pkgs: pi.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    piAgent = import ./nix/pi-agent.nix {inherit piPackage unified-review;};
     piVersion = (builtins.fromJSON (builtins.readFile (pi + "/packages/coding-agent/package.json"))).version;
     packageJson = builtins.fromJSON (builtins.readFile ./package.json);
     piNpmPackages = [
@@ -136,9 +137,13 @@
       pkgs.yaml-language-server
     ];
   in {
+    # piAgent pkgs { extraPackages, extraSkills, settings } returns the agent
+    # directory resources and pi package used by the Home Manager module.
+    lib.piAgent = piAgent;
+
     homeManagerModules = {
       opencode = import ./nix/opencode.nix;
-      pi-coding-agent = import ./nix/pi-coding-agent.nix {inherit piPackage unified-review;};
+      pi-coding-agent = import ./nix/pi-coding-agent.nix {inherit piAgent;};
       default = self.homeManagerModules.opencode;
     };
 
