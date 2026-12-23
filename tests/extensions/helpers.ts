@@ -108,6 +108,8 @@ export type TestExtensionContext = {
 	editorText: string | undefined;
 };
 
+type Settings = ReturnType<ExtensionAPI["getSettings"]>;
+
 export class FakePi {
 	constructor(private readonly execHandler?: ExecHandler) {}
 
@@ -139,6 +141,7 @@ export class FakePi {
 	readonly sentMessages: unknown[] = [];
 	readonly sentUserMessages: unknown[] = [];
 	thinkingLevel = "off";
+	settings: Settings = {};
 
 	registerTool(tool: RegisteredTool) {
 		this.tools.set(tool.name, tool);
@@ -209,6 +212,10 @@ export class FakePi {
 
 	getAllTools() {
 		return [...this.tools.values()];
+	}
+
+	getSettings() {
+		return this.settings;
 	}
 
 	getThinkingLevel() {
