@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import type {
 	BashToolDetails,
 	BashToolInput,
@@ -149,9 +150,24 @@ function buildBashPresentation(
 
 export default function registerBashTool(pi: ExtensionAPI) {
 	const originalBash = createBashToolDefinition(process.cwd());
+	// Pi applies the shell settings only to its built-in bash, which this replaces.
+	const execute: typeof originalBash.execute = (
+		toolCallId,
+		params,
+		signal,
+		onUpdate,
+		ctx,
+	) => {
+		const { shellPath, shellCommandPrefix } = pi.getSettings();
+		return createBashToolDefinition(ctx.cwd, {
+			shellPath: shellPath?.replace(/^~(?=\/|$)/, homedir()),
+			commandPrefix: shellCommandPrefix,
+		}).execute(toolCallId, params, signal, onUpdate, ctx);
+	};
 	pi.registerTool({
 		...originalBash,
 		renderShell: "default",
+		execute,
 		renderCall(args, theme, context) {
 			const state = context.state as BashSkinState;
 			if (context.executionStarted && state.startedAt === undefined) {

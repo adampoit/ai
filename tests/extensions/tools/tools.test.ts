@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
 import test from "node:test";
 import toolsExtension from "../../../nix/pi-coding-agent/extensions/tools/index.ts";
 import {
@@ -93,6 +93,29 @@ test("custom tools extension executes built-in file tools against a fixture dire
 		ctx,
 	);
 	assert.ok(JSON.stringify(ls).includes("example.txt"), JSON.stringify(ls));
+});
+
+test("custom tools extension runs bash with the configured shell in the session directory", async () => {
+	const pi = loadExtension(toolsExtension);
+	const ctx = await createContext();
+	const shell = `${ctx.cwd}/shell`;
+	await writeFile(
+		shell,
+		'#!/bin/sh\nCONFIGURED_SHELL=yes exec /bin/sh "$@"\n',
+	);
+	await chmod(shell, 0o755);
+	const command = { command: 'echo "$CONFIGURED_SHELL:$PREFIX:$(pwd -P)"' };
+	const cwd = await realpath(ctx.cwd);
+
+	const plain = await executeTool(pi.tools.get("bash")!, command, ctx);
+	assert.ok(JSON.stringify(plain).includes(`::${cwd}`), JSON.stringify(plain));
+
+	pi.settings = { shellPath: shell, shellCommandPrefix: "PREFIX=set" };
+	const configured = await executeTool(pi.tools.get("bash")!, command, ctx);
+	assert.ok(
+		JSON.stringify(configured).includes(`yes:set:${cwd}`),
+		JSON.stringify(configured),
+	);
 });
 
 test("custom tools extension edit wrapper preserves built-in edit behavior", async () => {
