@@ -127,25 +127,25 @@ Rust LSP tests use an isolated Cargo home and retain the C linker on their restr
 
 The four Pi npm development dependencies must match the release pinned by the `pi` flake input; `nix flake check` enforces this and builds the upstream runtime package.
 
-## Pi Updates
+## Dependency Updates
 
-The scheduled `update-pi` GitHub Actions workflow pins an upstream Pi release tag, updates its flake lock, and synchronizes the four npm development dependencies. If anything changed, it opens or updates a pull request before CI runs. CI automatically squash-merges the tested revision when the test job and both the Linux and macOS builds pass. If any of those checks fail, the PR stays open and CI assigns it to the repository owner.
+[Renovate](renovate.json) opens every update pull request.
+
+- **Pi:** updates the `pi` flake input, `flake.lock` and the four npm development dependencies together, as soon as a release is published.
+- **Kotlin LSP:** updates the version and all four archive hashes in `nix/kotlin-lsp-pin.json`, as soon as a release is published. JetBrains preview builds expire at runtime; if a replacement isn't published in time, automation can't prevent a gap.
+- **Everything else:** opens weekly, and is merged by hand.
+
+Renovate merges Pi and Kotlin LSP updates once CI passes on Linux and macOS. If CI fails, the pull request stays open and is assigned to the repository owner.
 
 The runtime uses [Pi's upstream Nix flake](https://github.com/earendil-works/pi/blob/4a080252f06caf63a525d7873c5d94d3c23887e0/flake.nix), which builds from its checked-in dependency lockfiles rather than relying on the npm tarball's contents. Upstream's Nixpkgs inputs are retained, including its Intel macOS compatibility pin.
 
-To run the same update locally (omit the version for the latest stable release):
+To update either one by hand, change its version (for Pi, in both `flake.nix` and `package.json`), then run:
 
 ```bash
-nix develop .#update-pi -c node scripts/update-pi.mjs 1.4.0
+./scripts/refresh-hashes.sh pi && npm install   # or: ./scripts/refresh-hashes.sh kotlin-lsp
 ```
 
-The update command uses the minimal `nix develop .#update-pi` shell. PR CI uses the default shell so real language servers are available for tests. You can also run the update workflow manually with an explicit version from the Actions UI.
-
-## Kotlin LSP Updates
-
-The daily `update-kotlin-lsp` workflow checks the [official JetBrains releases](https://github.com/Kotlin/kotlin-lsp/releases). When a newer build is available, it opens or updates a PR with the version and all four published archive checksums in `nix/kotlin-lsp-pin.json`. CI builds the updated package on Linux and macOS, runs the existing Linux integration tests, and squash-merges it only if all checks pass. Failed updates stay open and are assigned to the repository owner.
-
-Run the workflow manually from Actions or run `node scripts/update-kotlin-lsp.ts` locally with Node.js 24. JetBrains preview builds expire at runtime; if a replacement isn't published in time, automation can't prevent a gap.
+`@microsoft/tui-test` and `@xterm/headless` are always updated by hand, because Nix pins the same versions with hashes.
 
 ## License
 

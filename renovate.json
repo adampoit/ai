@@ -1,0 +1,96 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":enableVulnerabilityAlerts",
+    ":maintainLockFilesWeekly"
+  ],
+  "minimumReleaseAge": "5 days",
+  "internalChecksFilter": "strict",
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "labels": ["automation"],
+  "schedule": ["* 0-6 * * 2"],
+  "enabledManagers": ["github-actions", "nix", "npm", "custom.regex"],
+  "packageRules": [
+    {
+      "description": "Group all non-major updates",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "all non-major dependencies"
+    },
+    {
+      "description": "Refresh lock files without a delay, because flake.lock updates have no release date",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Update by hand, because Nix pins the same versions with hashes",
+      "matchDepNames": ["@microsoft/tui-test", "@xterm/headless"],
+      "enabled": false
+    },
+    {
+      "description": "Update Kotlin LSP as soon as it is released, because its preview builds expire",
+      "matchDepNames": ["kotlin-lsp"],
+      "groupName": null,
+      "schedule": ["at any time"],
+      "minimumReleaseAge": null,
+      "automerge": true,
+      "platformAutomerge": false,
+      "assignees": ["adampoit"],
+      "postUpgradeTasks": {
+        "commands": ["./scripts/refresh-hashes.sh kotlin-lsp"],
+        "fileFilters": ["nix/kotlin-lsp-pin.json"],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "Update the Pi flake input and npm packages together, as soon as they are released",
+      "matchPackageNames": ["@earendil-works/pi-*"],
+      "groupName": "Pi",
+      "schedule": ["at any time"],
+      "minimumReleaseAge": null,
+      "automerge": true,
+      "platformAutomerge": false,
+      "assignees": ["adampoit"],
+      "postUpgradeTasks": {
+        "commands": ["./scripts/refresh-hashes.sh pi"],
+        "fileFilters": ["flake.lock"],
+        "executionMode": "branch"
+      }
+    }
+  ],
+  "nix": {
+    "enabled": true
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Kotlin LSP",
+      "managerFilePatterns": ["/^nix/kotlin-lsp-pin\\.json$/"],
+      "matchStrings": ["\"version\": \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "kotlin-lsp",
+      "packageNameTemplate": "Kotlin/kotlin-lsp",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^kotlin-lsp/v(?<version>\\d+\\.\\d+\\.\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "npm packages that Pi loads at runtime",
+      "managerFilePatterns": ["/^nix/pi-agent\\.nix$/"],
+      "matchStrings": ["\"npm:(?<depName>[^\"]+)@(?<currentValue>[^\"@]+)\""],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Pi flake input, using npm versions so it matches the npm packages",
+      "managerFilePatterns": ["/^flake\\.nix$/"],
+      "matchStrings": [
+        "pi\\.url = \"github:earendil-works/pi/v(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "pi",
+      "packageNameTemplate": "@earendil-works/pi-coding-agent",
+      "datasourceTemplate": "npm"
+    }
+  ]
+}

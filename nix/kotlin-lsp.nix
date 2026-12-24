@@ -16,7 +16,7 @@
   stdenvNoCC,
   unzip,
 }: let
-  # JetBrains preview builds expire; the update-kotlin-lsp workflow refreshes this pin.
+  # JetBrains preview builds expire; Renovate keeps this pin current.
   pin = builtins.fromJSON (builtins.readFile ./kotlin-lsp-pin.json);
   inherit (pin) version;
   system = stdenv.hostPlatform.system;
