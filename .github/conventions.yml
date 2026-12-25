@@ -1,0 +1,23 @@
+conventions:
+  # Everything in nix-project, listed out to keep this code style and add npm.
+  - path: Faithlife/CodingGuidelines/conventions/editorconfig-root
+  - path: adampoit/conventions/gitattributes
+  - path: adampoit/conventions/gitignore-nix
+  - path: adampoit/conventions/prettier-config
+    settings:
+      singleQuote: false
+      printWidth: 80
+  - path: adampoit/conventions/nix-direnv
+  - path: adampoit/conventions/renovate
+    settings:
+      managers:
+        - github-actions
+        - nix
+        - npm
+  - path: adampoit/conventions/github-settings
+  - path: adampoit/conventions/repo-conventions-workflow
+  - path: adampoit/conventions/license-mit
+
+pull-request:
+  labels:
+    - automation

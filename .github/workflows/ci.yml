@@ -1,123 +1,91 @@
 name: ci
 
 on:
-    push:
-        branches: [master]
-    pull_request:
-    workflow_dispatch:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
-    contents: read
+  contents: read
 
 jobs:
-    test:
-        runs-on: ubuntu-latest
-        timeout-minutes: 90
-        steps:
-            - name: Checkout repository
-              uses: actions/checkout@v7
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
 
-            - name: Setup Nix
-              uses: nixbuild/nix-quick-install-action@v35
+      - name: Setup Nix
+        uses: nixbuild/nix-quick-install-action@v35
 
-            - name: Configure repository cache
-              env:
-                  CACHE_URL: ${{ vars.NIX_CACHE_URL }}
-                  CACHE_KEY: ${{ vars.NIX_CACHE_PUBLIC_KEY }}
-              run: |
-                  set -euo pipefail
-                  mkdir -p ~/.config/nix
-                  if [ -n "$CACHE_URL" ]; then
-                    printf '%s\n' "extra-substituters = $CACHE_URL" >> ~/.config/nix/nix.conf
-                  fi
-                  if [ -n "$CACHE_KEY" ]; then
-                    printf '%s\n' "extra-trusted-public-keys = $CACHE_KEY" >> ~/.config/nix/nix.conf
-                  fi
-
-            - name: Install npm dependencies
-              run: nix develop -c npm ci
-
-            - name: Check formatting
-              run: nix run nixpkgs#alejandra -- --check flake.nix nix/*.nix
-
-            - name: Typecheck extensions
-              run: nix develop -c npm run typecheck
-
-            - name: Test extensions
-              run: nix develop -c npm test
-
-    build:
-        name: build (${{ matrix.name }})
-        runs-on: ${{ matrix.os }}
-        timeout-minutes: 90
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - name: linux
-                      os: ubuntu-latest
-                    - name: darwin
-                      os: macos-latest
-        steps:
-            - name: Checkout repository
-              uses: actions/checkout@v7
-
-            - name: Setup Nix
-              uses: nixbuild/nix-quick-install-action@v35
-
-            - name: Configure repository cache
-              env:
-                  CACHE_URL: ${{ vars.NIX_CACHE_URL }}
-                  CACHE_KEY: ${{ vars.NIX_CACHE_PUBLIC_KEY }}
-              run: |
-                  set -euo pipefail
-                  mkdir -p ~/.config/nix
-                  if [ -n "$CACHE_URL" ]; then
-                    printf '%s\n' "extra-substituters = $CACHE_URL" >> ~/.config/nix/nix.conf
-                  fi
-                  if [ -n "$CACHE_KEY" ]; then
-                    printf '%s\n' "extra-trusted-public-keys = $CACHE_KEY" >> ~/.config/nix/nix.conf
-                  fi
-
-            - name: Build flake checks
-              run: nix flake check --print-build-logs
-
-            - name: Build Kotlin LSP update
-              if: github.head_ref == 'automation/update-kotlin-lsp'
-              run: nix build .#kotlin-lsp --no-link --print-build-logs
-
-    finish-dependency-update:
-        name: Finish dependency update
-        needs: [test, build]
-        if: >-
-            ${{ !cancelled()
-                && github.event_name == 'pull_request'
-                && github.event.pull_request.user.login == 'not-adam[bot]'
-                && github.event.pull_request.head.repo.full_name == github.repository
-                && (github.event.pull_request.head.ref == 'automation/update-pi'
-                    || github.event.pull_request.head.ref == 'automation/update-kotlin-lsp')
-                && github.event.pull_request.base.ref == github.event.repository.default_branch }}
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-            pull-requests: write
+      - name: Configure repository cache
         env:
-            GH_TOKEN: ${{ github.token }}
-            GH_REPO: ${{ github.repository }}
-            PR_NUMBER: ${{ github.event.pull_request.number }}
-        steps:
-            - name: Assign a failing update
-              if: needs.test.result == 'failure' || needs.build.result == 'failure'
-              env:
-                  ASSIGNEE: ${{ github.repository_owner }}
-              run: gh api "repos/{owner}/{repo}/issues/$PR_NUMBER/assignees" --method POST -f "assignees[]=$ASSIGNEE"
+          CACHE_URL: ${{ vars.NIX_CACHE_URL }}
+          CACHE_KEY: ${{ vars.NIX_CACHE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.config/nix
+          if [ -n "$CACHE_URL" ]; then
+            printf '%s\n' "extra-substituters = $CACHE_URL" >> ~/.config/nix/nix.conf
+          fi
+          if [ -n "$CACHE_KEY" ]; then
+            printf '%s\n' "extra-trusted-public-keys = $CACHE_KEY" >> ~/.config/nix/nix.conf
+          fi
 
-            - name: Merge a passing update
-              if: needs.test.result == 'success' && needs.build.result == 'success' && !github.event.pull_request.draft
-              env:
-                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-              run: gh pr merge "$PR_NUMBER" --squash --match-head-commit "$PR_HEAD_SHA"
+      - name: Install npm dependencies
+        run: nix develop -c npm ci
+
+      - name: Check formatting
+        run: nix run nixpkgs#alejandra -- --check flake.nix nix/*.nix
+
+      - name: Typecheck extensions
+        run: nix develop -c npm run typecheck
+
+      - name: Test extensions
+        run: nix develop -c npm test
+
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+          - name: darwin
+            os: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Nix
+        uses: nixbuild/nix-quick-install-action@v35
+
+      - name: Configure repository cache
+        env:
+          CACHE_URL: ${{ vars.NIX_CACHE_URL }}
+          CACHE_KEY: ${{ vars.NIX_CACHE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.config/nix
+          if [ -n "$CACHE_URL" ]; then
+            printf '%s\n' "extra-substituters = $CACHE_URL" >> ~/.config/nix/nix.conf
+          fi
+          if [ -n "$CACHE_KEY" ]; then
+            printf '%s\n' "extra-trusted-public-keys = $CACHE_KEY" >> ~/.config/nix/nix.conf
+          fi
+
+      - name: Build flake checks
+        run: nix flake check --print-build-logs
+
+      - name: Build Kotlin LSP update
+        if: startsWith(github.head_ref, 'renovate/kotlin-lsp')
+        run: nix build .#kotlin-lsp --no-link --print-build-logs

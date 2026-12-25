@@ -1,9 +1,9 @@
 {
-	"version": "271.4960.0",
-	"hashes": {
-		"-aarch64.sit": "sha256-B104P7VAHefFfnFZnqFBuD4kLxz3MoBna/dCztUWnH4=",
-		".sit": "sha256-6C3qhKBXWSUS5Ac7OWpIPbr5iEb+AH0n0KTdbYLoKhg=",
-		"-aarch64.tar.gz": "sha256-1lghsYIh4rzcxqSC0FZ6wXjD4wR9NJHy/q2fwj5Vu1Y=",
-		".tar.gz": "sha256-l/exUPLl+pnvaDn5qmwdKmapq8zgSxptW6E3n57l668="
-	}
+  "version": "271.4960.0",
+  "hashes": {
+    "-aarch64.sit": "sha256-B104P7VAHefFfnFZnqFBuD4kLxz3MoBna/dCztUWnH4=",
+    ".sit": "sha256-6C3qhKBXWSUS5Ac7OWpIPbr5iEb+AH0n0KTdbYLoKhg=",
+    "-aarch64.tar.gz": "sha256-1lghsYIh4rzcxqSC0FZ6wXjD4wR9NJHy/q2fwj5Vu1Y=",
+    ".tar.gz": "sha256-l/exUPLl+pnvaDn5qmwdKmapq8zgSxptW6E3n57l668="
+  }
 }

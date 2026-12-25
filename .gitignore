@@ -6,3 +6,9 @@ tests/extensions/lsp/fixtures/csharp-project/bin/
 tests/extensions/lsp/fixtures/csharp-project/obj/
 tests/extensions/lsp/fixtures/python-project/.ruff_cache/
 tests/extensions/lsp/fixtures/swift-project/.build/
+
+# Added by gitignore-nix convention
+result
+result-*
+.direnv
+
