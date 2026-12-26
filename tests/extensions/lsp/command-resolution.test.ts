@@ -206,6 +206,47 @@ test(
 	},
 );
 
+test(
+	"LSP servers come from the project's environment before Pi's own",
+	unixOnly,
+	async (t) => {
+		const root = await mkdtemp(path.join(tmpdir(), "pi-lsp-command-test-"));
+		t.after(() => rm(root, { recursive: true, force: true }));
+		await writeFile(
+			path.join(root, "main.ts"),
+			"export const value = 1;\n",
+		);
+		const project = path.join(root, "project");
+		const global = path.join(root, "global");
+		await writeExecutable(
+			project,
+			"vtsls",
+			`if (process.env.FROM_PROJECT !== "yes") process.exit(1);\n${workingLspServerSource()}`,
+		);
+		await writeExecutable(global, "vtsls", "process.exit(1);");
+		let loads = 0;
+		const manager = new LspManager(root, undefined, undefined, async () =>
+			++loads === 1
+				? undefined
+				: {
+						PATH: [project, global].join(path.delimiter),
+						FROM_PROJECT: "yes",
+					},
+		);
+		const oldPath = process.env.PATH;
+		process.env.PATH = global;
+		t.after(async () => {
+			process.env.PATH = oldPath;
+			await manager.stop();
+		});
+
+		const first = await manager.requestDocumentSymbols("main.ts");
+		assert.equal(first.ok, false);
+		const second = await manager.requestDocumentSymbols("main.ts");
+		assert.equal(second.ok, true);
+	},
+);
+
 async function writeExecutable(
 	directory: string,
 	name: string,

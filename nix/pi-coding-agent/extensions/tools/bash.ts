@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { projectShell } from "../../components/project-environment.ts";
 import type {
 	BashToolDetails,
 	BashToolInput,
@@ -158,9 +158,9 @@ export default function registerBashTool(pi: ExtensionAPI) {
 		onUpdate,
 		ctx,
 	) => {
-		const { shellPath, shellCommandPrefix } = pi.getSettings();
+		const { shellCommandPrefix } = pi.getSettings();
 		return createBashToolDefinition(ctx.cwd, {
-			shellPath: shellPath?.replace(/^~(?=\/|$)/, homedir()),
+			shellPath: projectShell(pi),
 			commandPrefix: shellCommandPrefix,
 		}).execute(toolCallId, params, signal, onUpdate, ctx);
 	};
