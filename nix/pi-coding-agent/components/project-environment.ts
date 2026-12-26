@@ -32,3 +32,22 @@ export async function loadProjectEnvironment(
 	}
 	return environment.PATH ? environment : undefined;
 }
+
+/** Stops waiting on abort, but leaves the work running for its other callers. */
+export async function untilAborted<T>(
+	work: Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
+	if (!signal) return await work;
+	signal.throwIfAborted();
+	let abort = () => {};
+	const aborted = new Promise<never>((_resolve, reject) => {
+		abort = () => reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+	});
+	try {
+		return await Promise.race([work, aborted]);
+	} finally {
+		signal.removeEventListener("abort", abort);
+	}
+}

@@ -8,6 +8,7 @@ import { BlockFrame, gruvbox, KeyHintLine } from "../components/index.ts";
 import {
 	loadProjectEnvironment,
 	projectShell,
+	untilAborted,
 } from "../components/project-environment.ts";
 import { commandPaths } from "./lsp/workspace.ts";
 import {
@@ -320,7 +321,8 @@ async function findCommand(
 	if (projectShell(pi)) {
 		const [path] = await commandPaths(
 			command,
-			(await projectEnvironment(pi, cwd)) ?? process.env,
+			(await untilAborted(projectEnvironment(pi, cwd), signal)) ??
+				process.env,
 		);
 		return { code: path ? 0 : 1, stdout: path ?? "", stderr: "" };
 	}
@@ -339,7 +341,13 @@ async function execInProject(
 	options: { cwd: string; signal?: AbortSignal; timeout: number },
 ) {
 	const shell = projectShell(pi);
-	return shell
+	const loaded =
+		shell &&
+		(await untilAborted(
+			projectEnvironment(pi, options.cwd),
+			options.signal,
+		));
+	return shell && loaded
 		? await pi.exec(
 				shell,
 				["-c", 'exec "$@"', "--", command, ...args],
@@ -604,6 +612,7 @@ async function warmFormatters(
 	cwd: string,
 	signal?: AbortSignal,
 ): Promise<void> {
+	projectEnvironments.delete(cwd);
 	formatterCache.paths.clear();
 	formatterCache.prettierPath = undefined;
 	formatterCache.nixFormatter = undefined;

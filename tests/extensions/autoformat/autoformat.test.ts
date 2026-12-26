@@ -499,3 +499,32 @@ test("autoformat finds and runs formatters through the configured shell", async 
 
 	assert.equal(await readFile(file, "utf8"), "formatted yes\n");
 });
+
+test("autoformat uses Pi's own environment when the shell fails", async () => {
+	const ctx = await createContext();
+	const bin = `${ctx.cwd}/bin`;
+	await mkdir(bin);
+	await writeFile(`${bin}/stylua`, "");
+	await chmod(`${bin}/stylua`, 0o755);
+	const file = `${ctx.cwd}/main.lua`;
+	await writeFile(file, "x=1\n");
+	const pi = loadExtension(autoformatExtension, async (command) => {
+		if (command !== "stylua") return { code: 1, stdout: "", stderr: "" };
+		await writeFile(file, "x = 1\n");
+		return { code: 0, stdout: "", stderr: "" };
+	});
+	pi.settings = { shellPath: "/broken/shell" };
+	const oldPath = process.env.PATH;
+	process.env.PATH = bin;
+	try {
+		await pi.emit(
+			"tool_result",
+			{ toolName: "write", input: { path: "main.lua" }, content: [] },
+			ctx,
+		);
+	} finally {
+		process.env.PATH = oldPath;
+	}
+
+	assert.equal(await readFile(file, "utf8"), "x = 1\n");
+});

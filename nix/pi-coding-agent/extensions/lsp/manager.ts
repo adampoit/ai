@@ -1,3 +1,4 @@
+import { untilAborted } from "../../components/project-environment.ts";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { readFile } from "node:fs/promises";
@@ -270,7 +271,7 @@ export class LspManager {
 		private loadEnvironment: LoadEnvironment = async () => undefined,
 	) {}
 
-	private getEnvironment(): Promise<NodeJS.ProcessEnv> {
+	private getEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv> {
 		this.environment ??= this.loadEnvironment(this.cwd).then(
 			(environment) => {
 				// Try again next time, as the project may be fixed by then.
@@ -282,7 +283,7 @@ export class LspManager {
 				return process.env;
 			},
 		);
-		return this.environment;
+		return untilAborted(this.environment, signal);
 	}
 
 	async prewarm(signal?: AbortSignal) {
@@ -320,6 +321,7 @@ export class LspManager {
 	async refresh(signal?: AbortSignal) {
 		this.setStatus("lsp: refreshing");
 		await this.stop();
+		this.environment = undefined;
 		this.prewarmed = false;
 		await this.prewarm(signal);
 	}
@@ -494,7 +496,7 @@ export class LspManager {
 		const files = await discoverFiles(this.cwd, "all", signal);
 		const languageReasons = languageReasonsForFiles(files);
 		const projectLanguages = new Set(languageReasons.keys());
-		const environment = await this.getEnvironment();
+		const environment = await this.getEnvironment(signal);
 		const entries = await Promise.all(
 			lspServers.map(async (server) => {
 				const key = `${server.command}\0${server.args.join("\0")}`;
@@ -622,7 +624,7 @@ export class LspManager {
 		const existing = this.clients.get(key);
 		if (existing?.started) return existing;
 
-		const environment = await this.getEnvironment();
+		const environment = await this.getEnvironment(signal);
 		const executablePaths = await commandPaths(config.command, environment);
 		if (executablePaths.length === 0) {
 			const error = new Error(
