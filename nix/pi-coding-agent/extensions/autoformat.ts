@@ -6,6 +6,12 @@ import type {
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { BlockFrame, gruvbox, KeyHintLine } from "../components/index.ts";
 import {
+	loadProjectEnvironment,
+	projectShell,
+	untilAborted,
+} from "../components/project-environment.ts";
+import { commandPaths } from "./lsp/workspace.ts";
+import {
 	existsSync,
 	mkdtempSync,
 	readFileSync,
@@ -288,17 +294,75 @@ async function showToggleView(
 	);
 }
 
+const projectEnvironments = new Map<
+	string,
+	Promise<NodeJS.ProcessEnv | undefined>
+>();
+
+function projectEnvironment(pi: ExtensionAPI, cwd: string) {
+	let environment = projectEnvironments.get(cwd);
+	if (!environment) {
+		environment = loadProjectEnvironment(pi, cwd).catch(() => undefined);
+		projectEnvironments.set(cwd, environment);
+		void environment.then((loaded) => {
+			// Try again next time, as the project may be fixed by then.
+			if (!loaded) projectEnvironments.delete(cwd);
+		});
+	}
+	return environment;
+}
+
+async function findCommand(
+	pi: ExtensionAPI,
+	cwd: string,
+	command: string,
+	signal?: AbortSignal,
+) {
+	if (projectShell(pi)) {
+		const [path] = await commandPaths(
+			command,
+			(await untilAborted(projectEnvironment(pi, cwd), signal)) ??
+				process.env,
+		);
+		return { code: path ? 0 : 1, stdout: path ?? "", stderr: "" };
+	}
+	return await pi.exec("bash", ["-lc", `command -v "$1"`, "--", command], {
+		cwd,
+		signal,
+		timeout: 2000,
+	});
+}
+
+/** Runs a command with the project's tools, such as the Node a formatter needs. */
+async function execInProject(
+	pi: ExtensionAPI,
+	command: string,
+	args: string[],
+	options: { cwd: string; signal?: AbortSignal; timeout: number },
+) {
+	const shell = projectShell(pi);
+	const loaded =
+		shell &&
+		(await untilAborted(
+			projectEnvironment(pi, options.cwd),
+			options.signal,
+		));
+	return shell && loaded
+		? await pi.exec(
+				shell,
+				["-c", 'exec "$@"', "--", command, ...args],
+				options,
+			)
+		: await pi.exec(command, args, options);
+}
+
 async function commandPath(
 	pi: ExtensionAPI,
 	cwd: string,
 	command: string,
 	signal?: AbortSignal,
 ): Promise<string | undefined> {
-	const result = await pi.exec(
-		"bash",
-		["-lc", `command -v "$1"`, "--", command],
-		{ cwd, signal, timeout: 2000 },
-	);
+	const result = await findCommand(pi, cwd, command, signal);
 	return result.code === 0 ? result.stdout.trim() : undefined;
 }
 
@@ -317,10 +381,11 @@ async function commandVersion(
 	command: string,
 	signal?: AbortSignal,
 ): Promise<string> {
-	const result = await pi.exec(
+	const result = await execInProject(
+		pi,
 		"bash",
 		[
-			"-lc",
+			projectShell(pi) ? "-c" : "-lc",
 			`"$1" --version 2>&1 | head -n 1 || "$1" version 2>&1 | head -n 1`,
 			"--",
 			command,
@@ -547,6 +612,7 @@ async function warmFormatters(
 	cwd: string,
 	signal?: AbortSignal,
 ): Promise<void> {
+	projectEnvironments.delete(cwd);
 	formatterCache.paths.clear();
 	formatterCache.prettierPath = undefined;
 	formatterCache.nixFormatter = undefined;
@@ -772,11 +838,7 @@ async function formatFile(
 	if (!isCachedPath) {
 		let available;
 		try {
-			available = await pi.exec(
-				"bash",
-				["-lc", `command -v "$1"`, "--", command],
-				{ cwd, signal, timeout: 2000 },
-			);
+			available = await findCommand(pi, cwd, command, signal);
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			return {
@@ -821,7 +883,7 @@ async function formatFile(
 
 	let result;
 	try {
-		result = await pi.exec(command, args, {
+		result = await execInProject(pi, command, args, {
 			cwd,
 			signal,
 			timeout: FORMAT_TIMEOUT_MS,

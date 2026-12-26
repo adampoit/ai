@@ -39,6 +39,7 @@ export class LspClient {
 		private cwd: string,
 		private config: ServerConfig,
 		readonly executablePath = config.command,
+		private environment: NodeJS.ProcessEnv = process.env,
 	) {
 		this.name = config.command;
 		this.projectInitialized = config.isProjectInitialized ?? true;
@@ -52,6 +53,7 @@ export class LspClient {
 			this.config,
 			this.cwd,
 			processCwd,
+			this.environment,
 			signal,
 		);
 		signal?.throwIfAborted();
@@ -427,10 +429,11 @@ async function lspProcessEnvironment(
 	config: ServerConfig,
 	cwd: string,
 	processCwd: string,
+	environment: NodeJS.ProcessEnv,
 	signal?: AbortSignal,
 ): Promise<NodeJS.ProcessEnv> {
 	const defaultEnvironment: NodeJS.ProcessEnv = {
-		...process.env,
+		...environment,
 		TMPDIR: processCwd,
 	};
 	return config.processEnvironment

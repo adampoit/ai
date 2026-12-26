@@ -1,6 +1,10 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { gruvbox, ToolShell } from "../../components/index.ts";
+import { loadProjectEnvironment } from "../../components/project-environment.ts";
 import {
 	diagnosticsFromDetails,
 	formatDiagnostics,
@@ -61,6 +65,9 @@ export default function (pi: ExtensionAPI) {
 	let lastInjectedSignature = "";
 	let manager: LspManager | undefined;
 	let sessionGeneration = 0;
+	const loadEnvironment = (cwd: string) => loadProjectEnvironment(pi, cwd);
+	const managerFor = (ctx: ExtensionContext) =>
+		getManager(ctx.cwd, manager, ctx.ui.notify, loadEnvironment);
 
 	pi.registerMessageRenderer(
 		"lsp-diagnostics",
@@ -120,7 +127,12 @@ export default function (pi: ExtensionAPI) {
 			if (!isCurrentSession()) return;
 			ctx.ui.setStatus("lsp", ctx.ui.theme.fg("dim", status));
 		};
-		currentManager = new LspManager(ctx.cwd, renderStatus, ctx.ui.notify);
+		currentManager = new LspManager(
+			ctx.cwd,
+			renderStatus,
+			ctx.ui.notify,
+			loadEnvironment,
+		);
 		manager = currentManager;
 		renderStatus("lsp: 󰔟 warming");
 		currentManager.prewarm().catch((error) => {
@@ -149,11 +161,10 @@ export default function (pi: ExtensionAPI) {
 		if (injectedForTurn) return;
 
 		const diagnostics = (
-			await getManager(
-				ctx.cwd,
-				manager,
-				ctx.ui.notify,
-			).collectDiagnostics({ scope: "changed" }, ctx.signal)
+			await managerFor(ctx).collectDiagnostics(
+				{ scope: "changed" },
+				ctx.signal,
+			)
 		).filter((d) => d.severity === "error" || d.severity === "warning");
 		if (diagnostics.length === 0) return;
 
@@ -202,11 +213,10 @@ export default function (pi: ExtensionAPI) {
 				],
 				details: {},
 			});
-			const diagnostics = await getManager(
-				ctx.cwd,
-				manager,
-				ctx.ui.notify,
-			).collectDiagnostics(params, signal);
+			const diagnostics = await managerFor(ctx).collectDiagnostics(
+				params,
+				signal,
+			);
 			return {
 				content: [
 					{
@@ -239,7 +249,7 @@ export default function (pi: ExtensionAPI) {
 			_onUpdate,
 			ctx,
 		) {
-			const activeManager = getManager(ctx.cwd, manager, ctx.ui.notify);
+			const activeManager = managerFor(ctx);
 			const position = await resolveSymbolPosition(
 				activeManager,
 				params,
@@ -291,7 +301,7 @@ export default function (pi: ExtensionAPI) {
 			_onUpdate,
 			ctx,
 		) {
-			const activeManager = getManager(ctx.cwd, manager, ctx.ui.notify);
+			const activeManager = managerFor(ctx);
 			const position = await resolveSymbolPosition(
 				activeManager,
 				params,
@@ -332,11 +342,10 @@ export default function (pi: ExtensionAPI) {
 			_onUpdate,
 			ctx,
 		) {
-			const result = await getManager(
-				ctx.cwd,
-				manager,
-				ctx.ui.notify,
-			).requestWorkspaceSymbols(params.query, signal);
+			const result = await managerFor(ctx).requestWorkspaceSymbols(
+				params.query,
+				signal,
+			);
 			return jsonToolResult(result);
 		},
 	});
@@ -359,7 +368,7 @@ export default function (pi: ExtensionAPI) {
 				content: [{ type: "text", text: "Refreshing LSP servers..." }],
 				details: {},
 			});
-			await getManager(ctx.cwd, manager, ctx.ui.notify).refresh(signal);
+			await managerFor(ctx).refresh(signal);
 			return {
 				content: [{ type: "text", text: "LSP servers refreshed." }],
 				details: { refreshed: true },
@@ -370,11 +379,10 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("lsp-diagnostics", {
 		description: "Show LSP diagnostics for changed files",
 		handler: async (_args, ctx) => {
-			const diagnostics = await getManager(
-				ctx.cwd,
-				manager,
-				ctx.ui.notify,
-			).collectDiagnostics({ scope: "changed" }, ctx.signal);
+			const diagnostics = await managerFor(ctx).collectDiagnostics(
+				{ scope: "changed" },
+				ctx.signal,
+			);
 			ctx.ui.notify(
 				formatDiagnostics(diagnostics, "LSP diagnostics"),
 				diagnostics.length ? "warning" : "info",
@@ -385,9 +393,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("lsp-refresh", {
 		description: "Restart language servers and clear cached diagnostics",
 		handler: async (_args, ctx) => {
-			await getManager(ctx.cwd, manager, ctx.ui.notify).refresh(
-				ctx.signal,
-			);
+			await managerFor(ctx).refresh(ctx.signal);
 			ctx.ui.notify("LSP servers refreshed.", "info");
 		},
 	});
@@ -395,7 +401,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("lsp", {
 		description: "Show running language servers",
 		handler: async (_args, ctx) => {
-			await getManager(ctx.cwd, manager, ctx.ui.notify).show(ctx);
+			await managerFor(ctx).show(ctx);
 		},
 	});
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import test from "node:test";
 import autoformatExtension from "../../../nix/pi-coding-agent/extensions/autoformat.ts";
@@ -455,4 +456,75 @@ test("autoformat clears its status during session shutdown", async () => {
 	await pi.emit("session_shutdown", { reason: "quit" }, ctx);
 
 	assert.deepEqual(ctx.statuses, [["autoformat", ""]]);
+});
+
+test("autoformat finds and runs formatters through the configured shell", async () => {
+	const ctx = await createContext();
+	const bin = `${ctx.cwd}/bin`;
+	await mkdir(bin);
+	const shell = `${ctx.cwd}/project-shell`;
+	await writeFile(
+		shell,
+		`#!/bin/sh\nPATH=${bin}:$PATH FROM_PROJECT=yes exec /bin/sh "$@"\n`,
+	);
+	await writeFile(
+		`${bin}/stylua`,
+		'#!/bin/sh\necho "formatted $FROM_PROJECT" > "$1"\n',
+	);
+	await chmod(shell, 0o755);
+	await chmod(`${bin}/stylua`, 0o755);
+	const pi = loadExtension(
+		autoformatExtension,
+		(command, args, options) =>
+			new Promise((resolve) => {
+				const { cwd } = options as { cwd?: string };
+				execFile(command, args, { cwd }, (error, stdout, stderr) =>
+					resolve({ code: error ? 1 : 0, stdout, stderr }),
+				);
+			}),
+	);
+	pi.settings = { shellPath: shell };
+	const file = `${ctx.cwd}/main.lua`;
+	await writeFile(file, "x=1\n");
+
+	await pi.emit(
+		"tool_result",
+		{
+			toolName: "write",
+			input: { path: "main.lua" },
+			content: [{ type: "text", text: "Wrote main.lua" }],
+		},
+		ctx,
+	);
+
+	assert.equal(await readFile(file, "utf8"), "formatted yes\n");
+});
+
+test("autoformat uses Pi's own environment when the shell fails", async () => {
+	const ctx = await createContext();
+	const bin = `${ctx.cwd}/bin`;
+	await mkdir(bin);
+	await writeFile(`${bin}/stylua`, "");
+	await chmod(`${bin}/stylua`, 0o755);
+	const file = `${ctx.cwd}/main.lua`;
+	await writeFile(file, "x=1\n");
+	const pi = loadExtension(autoformatExtension, async (command) => {
+		if (command !== "stylua") return { code: 1, stdout: "", stderr: "" };
+		await writeFile(file, "x = 1\n");
+		return { code: 0, stdout: "", stderr: "" };
+	});
+	pi.settings = { shellPath: "/broken/shell" };
+	const oldPath = process.env.PATH;
+	process.env.PATH = bin;
+	try {
+		await pi.emit(
+			"tool_result",
+			{ toolName: "write", input: { path: "main.lua" }, content: [] },
+			ctx,
+		);
+	} finally {
+		process.env.PATH = oldPath;
+	}
+
+	assert.equal(await readFile(file, "utf8"), "x = 1\n");
 });

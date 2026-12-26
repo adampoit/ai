@@ -153,9 +153,16 @@ export async function commandVersion(
 	command: string,
 	cwd: string,
 	signal?: AbortSignal,
+	environment?: NodeJS.ProcessEnv,
 ): Promise<string> {
 	for (const args of [["--version"], ["version"]]) {
-		const result = await runVersionCommand(command, args, cwd, signal);
+		const result = await runVersionCommand(
+			command,
+			args,
+			cwd,
+			signal,
+			environment,
+		);
 		if (result.timedOut || signal?.aborted) return "unknown";
 		if (result.exitCode !== 0) continue;
 		const version = firstOutputLine(result.stdout, result.stderr);
@@ -169,6 +176,7 @@ async function runVersionCommand(
 	args: string[],
 	cwd: string,
 	signal?: AbortSignal,
+	environment?: NodeJS.ProcessEnv,
 ) {
 	return await new Promise<{
 		stdout: string;
@@ -178,6 +186,7 @@ async function runVersionCommand(
 	}>((resolve) => {
 		const proc = spawn(command, args, {
 			cwd,
+			env: environment,
 			signal,
 			stdio: ["ignore", "pipe", "pipe"],
 		});

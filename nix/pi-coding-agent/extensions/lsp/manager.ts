@@ -1,3 +1,4 @@
+import { untilAborted } from "../../components/project-environment.ts";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { readFile } from "node:fs/promises";
@@ -129,14 +130,19 @@ async function requestWithContentModifiedRetry<T>(
 	}
 }
 
+export type LoadEnvironment = (
+	cwd: string,
+) => Promise<NodeJS.ProcessEnv | undefined>;
+
 export function getManager(
 	cwd: string,
 	manager: LspManager | undefined,
 	notify: Notify = () => {},
+	loadEnvironment?: LoadEnvironment,
 ) {
 	return manager && manager.cwd === cwd
 		? manager
-		: new LspManager(cwd, undefined, notify);
+		: new LspManager(cwd, undefined, notify, loadEnvironment);
 }
 
 function formatOnOffSections(
@@ -256,12 +262,29 @@ export class LspManager {
 	private failedServerNotifications = new Set<string>();
 	private mode: "warming" | "ready" | "checking" = "warming";
 	private prewarmed = false;
+	private environment?: Promise<NodeJS.ProcessEnv>;
 
 	constructor(
 		readonly cwd: string,
 		private setStatus: (status: string) => void = () => {},
 		private notify: Notify = () => {},
+		private loadEnvironment: LoadEnvironment = async () => undefined,
 	) {}
+
+	private getEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv> {
+		this.environment ??= this.loadEnvironment(this.cwd).then(
+			(environment) => {
+				// Try again next time, as the project may be fixed by then.
+				if (!environment) this.environment = undefined;
+				return environment ?? process.env;
+			},
+			() => {
+				this.environment = undefined;
+				return process.env;
+			},
+		);
+		return untilAborted(this.environment, signal);
+	}
 
 	async prewarm(signal?: AbortSignal) {
 		this.mode = "warming";
@@ -298,6 +321,7 @@ export class LspManager {
 	async refresh(signal?: AbortSignal) {
 		this.setStatus("lsp: refreshing");
 		await this.stop();
+		this.environment = undefined;
 		this.prewarmed = false;
 		await this.prewarm(signal);
 	}
@@ -472,17 +496,14 @@ export class LspManager {
 		const files = await discoverFiles(this.cwd, "all", signal);
 		const languageReasons = languageReasonsForFiles(files);
 		const projectLanguages = new Set(languageReasons.keys());
+		const environment = await this.getEnvironment(signal);
 		const entries = await Promise.all(
 			lspServers.map(async (server) => {
 				const key = `${server.command}\0${server.args.join("\0")}`;
 				const runningClient = this.clients.get(key);
 				const executablePath =
 					runningClient?.executablePath ??
-					(
-						await commandPaths(server.command, {
-							...process.env,
-						})
-					)[0];
+					(await commandPaths(server.command, environment))[0];
 				const running = runningClient?.started ?? false;
 				const detectedLanguages = server.languages.filter((language) =>
 					projectLanguages.has(language),
@@ -501,7 +522,7 @@ export class LspManager {
 				if (reason) lines.push(`  reason: ${reason}`);
 				if (executablePath)
 					lines.push(
-						`  version: ${await commandVersion(executablePath, this.cwd, signal)}`,
+						`  version: ${await commandVersion(executablePath, this.cwd, signal, environment)}`,
 					);
 				lines.push(`  state: ${running ? "running" : "not running"}`);
 				return { on: running, text: lines.join("\n") };
@@ -603,9 +624,8 @@ export class LspManager {
 		const existing = this.clients.get(key);
 		if (existing?.started) return existing;
 
-		const executablePaths = await commandPaths(config.command, {
-			...process.env,
-		});
+		const environment = await this.getEnvironment(signal);
+		const executablePaths = await commandPaths(config.command, environment);
 		if (executablePaths.length === 0) {
 			const error = new Error(
 				`${config.command} is not available on PATH`,
@@ -616,7 +636,12 @@ export class LspManager {
 
 		const failures: string[] = [];
 		for (const executablePath of executablePaths) {
-			const client = new LspClient(this.cwd, config, executablePath);
+			const client = new LspClient(
+				this.cwd,
+				config,
+				executablePath,
+				environment,
+			);
 			client.onNotification = (method, params) => {
 				if (method !== "textDocument/publishDiagnostics") return;
 				const value = params as {
