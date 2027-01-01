@@ -75,7 +75,7 @@
     hideThinkingBlock = false;
     enableSkillCommands = true;
     packages = [
-      "npm:pi-web-access@0.13.0"
+      "npm:pi-web-access@0.49.0"
       (toString unified-review)
     ];
   };
