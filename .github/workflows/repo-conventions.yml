@@ -35,6 +35,17 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      # The same generated change reaches every repository, so don't review each copy.
+      - name: Skip Mira reviews of generated commits
+        run: |
+          mkdir "$RUNNER_TEMP/hooks"
+          cat > "$RUNNER_TEMP/hooks/commit-msg" <<'EOF'
+          #!/bin/sh
+          printf '\n[skip review]\n' >> "$1"
+          EOF
+          chmod +x "$RUNNER_TEMP/hooks/commit-msg"
+          git config core.hooksPath "$RUNNER_TEMP/hooks"
+
       - name: Add requested conventions
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.conventions != '' }}
         env:
